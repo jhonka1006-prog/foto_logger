@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="es" data-theme="light" data-typo="mixed">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#272318" media="(prefers-color-scheme: dark)">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <title>Galería — foto_logger</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=20260515i">
+</head>
+<body>
+<div class="page">
+
+<header class="topbar">
+  <div class="shell topbar-inner">
+    <a href="/" class="brand">
+      <span class="brand-mark"></span>
+      foto_logger
+      <span class="brand-tag">v0.4</span>
+    </a>
+    <nav class="nav" id="primary-nav" aria-label="Navegación principal">
+      <a class="nav-link active" href="/gallery">
+        <span class="dot"></span> Galería
+      </a>
+      <a class="nav-link" href="/upload">Subir fotos</a>
+      <a class="nav-link" href="/mobile">Móvil</a>
+    </nav>
+    <div class="topbar-right">
+      <span class="ts-clock" id="ts-clock"></span>
+      <button class="iconbtn" id="theme-btn" title="Tema" aria-label="Cambiar tema">
+        <svg id="theme-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708z"/>
+        </svg>
+      </button>
+      <button class="nav-burger" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="primary-nav">
+        <span class="b-bar" aria-hidden="true"></span>
+      </button>
+    </div>
+  </div>
+</header>
+<button class="nav-scrim" type="button" tabindex="-1" aria-label="Cerrar menú"></button>
+
+{% with messages = get_flashed_messages() %}
+{% if messages %}
+<div class="shell flash-bar">
+  {% for msg in messages %}
+  <div class="flash-msg">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/><path d="M7.002 11a1 1 0 1 1 2 0 1 1 0 0 1-2 0zM7.1 4.995a.905.905 0 1 1 1.8 0l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 4.995z"/></svg>
+    {{ msg }}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endwith %}
+
+<main class="shell">
+  {% set MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'] %}
+  {% set ns = namespace(gps=0) %}
+  {% for img in images %}{% if img.latitude is not none %}{% set ns.gps = ns.gps + 1 %}{% endif %}{% endfor %}
+
+  <div class="page-head">
+    <div>
+      <div class="t-eyebrow" style="margin-bottom:12px">Galería</div>
+      <h1 class="page-title">
+        Cada foto, <em>fechada</em><br>y ubicada.
+      </h1>
+      <p class="page-sub">
+        {{ images|length }} registro{% if images|length != 1 %}s{% endif %}
+        · {{ ns.gps }} con coordenadas GPS.
+        Filtra por mes o exporta un PDF mensual con 6 fotos por hoja carta.
+      </p>
+    </div>
+    <div class="row" style="gap:8px">
+      <a class="btn btn--accent" href="/upload">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4z"/></svg>
+        Subir fotos
+      </a>
+    </div>
+  </div>
+
+  <div class="gallery-layout">
+    <div>
+      <!-- Filter chips -->
+      {% set unique_months = [] %}
+      {% for img in images %}
+        {% set m = img.created_at[:7] %}
+        {% if m not in unique_months %}{% if unique_months.append(m) %}{% endif %}{% endif %}
+      {% endfor %}
+      {% set unique_months = unique_months | sort(reverse=True) %}
+
+      <div class="filterbar" id="filterbar">
+        <span class="t-eyebrow" style="padding-left:4px;padding-right:6px">mes</span>
+        <button class="chip active" data-month="all" onclick="filterMonth(this,'all')">
+          Todos <span class="count">{{ images|length }}</span>
+        </button>
+        {% for m in unique_months %}
+          {% set mp = m.split('-') %}
+          {% set label = MESES[mp[1]|int - 1] ~ ' ' ~ mp[0] %}
+          <button class="chip" data-month="{{ m }}" onclick="filterMonth(this,'{{ m }}')">
+            {{ label }}
+          </button>
+        {% endfor %}
+        <span class="spacer"></span>
+        <span class="t-meta" style="padding-right:4px">orden desc</span>
+      </div>
+
+      <!-- Gallery grid -->
+      <div class="gallery" id="gallery">
+        {% if images %}
+          {% set ns2 = namespace(prev='') %}
+          {% for img in images | sort(attribute='created_at', reverse=True) %}
+            {% set month = img.created_at[:7] %}
+            {% if month != ns2.prev %}
+              {% set ns2.prev = month %}
+              {% set mp = month.split('-') %}
+              <div class="month-group" data-month="{{ month }}">
+                <h3>{{ MESES[mp[1]|int - 1] }}<em>· {{ mp[0] }}</em></h3>
+              </div>
+            {% endif %}
+
+            {% set is_video = (img.media_type == 'video') %}
+            {% set poster_src = ('/images/' ~ (img.thumbnail_path.split('/')[-1] if img.thumbnail_path else img.filename)) if is_video else ('/images/' ~ img.filename) %}
+            <div class="frame{% if is_video %} frame--video{% endif %}"
+                 data-month="{{ month }}"
+                 data-src="/images/{{ img.filename }}"
+                 data-type="{{ img.media_type or 'image' }}"
+                 data-ts="{{ img.created_at }}"
+                 data-lat="{{ img.latitude if img.latitude is not none else '' }}"
+                 data-lon="{{ img.longitude if img.longitude is not none else '' }}"
+                 onclick="openLb(this)" role="button" tabindex="0"
+                 onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openLb(this);}"
+                 aria-label="{{ img.filename }}">
+              <img src="{{ poster_src }}" alt="{{ img.filename }}" loading="lazy">
+              {% if is_video %}
+              <div class="frame-video-badge" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M6.79 5.093A.5.5 0 0 0 6 5.5v5a.5.5 0 0 0 .79.407l3.5-2.5a.5.5 0 0 0 0-.814l-3.5-2.5z"/><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/></svg>
+                <span>VIDEO</span>
+              </div>
+              {% endif %}
+              <div class="frame-overlay"></div>
+              <div class="stamp">
+                <div class="stamp-meta">
+                  <span>{{ img.created_at[:16] }}</span>
+                  {% if img.latitude is not none %}
+                  <span class="accent">{{ coords_dms(img.latitude, img.longitude) }}</span>
+                  {% endif %}
+                </div>
+              </div>
+              <div class="frame-actions" onclick="event.stopPropagation()">
+                <button type="button" title="Ver metadatos EXIF" onclick="showMeta('{{ img.filename }}')" aria-label="Metadatos">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/></svg>
+                </button>
+                <a href="/download/{{ img.filename }}" title="Descargar" download aria-label="Descargar">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/><path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/></svg>
+                </a>
+                <button type="button" class="danger" title="Eliminar" aria-label="Eliminar"
+                        onclick="askDelete('{{ img.filename }}')">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg>
+                </button>
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="empty">
+            <p class="empty-title">No hay fotos aún</p>
+            <p class="empty-sub">Sube la primera desde <a href="/upload">aquí</a> o desde el <a href="/mobile">móvil</a>.</p>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Sidebar -->
+    <aside class="side">
+      <div class="side-card">
+        <h4>Exportar PDF</h4>
+        <p>6 fotos por hoja · tamaño carta · marca timestamp + GPS.</p>
+        <div class="cal-head">
+          <span class="cal-title" id="cal-title"></span>
+          <div class="cal-nav">
+            <button class="iconbtn" style="width:28px;height:28px" onclick="calStep(-1)" aria-label="Mes anterior">&#8249;</button>
+            <button class="iconbtn" style="width:28px;height:28px" onclick="calStep(1)" aria-label="Mes siguiente">&#8250;</button>
+          </div>
+        </div>
+        <div class="cal" id="cal-grid">
+          <div class="cal-dow">L</div><div class="cal-dow">M</div><div class="cal-dow">M</div>
+          <div class="cal-dow">J</div><div class="cal-dow">V</div><div class="cal-dow">S</div>
+          <div class="cal-dow">D</div>
+        </div>
+        <div class="pdf-pp" role="group" aria-label="Fotos por página">
+          <label for="pdf-per-page">Fotos por página</label>
+          <select id="pdf-per-page" class="select">
+            <optgroup label="Generosas">
+              <option value="1">1 — página completa</option>
+              <option value="2">2 — pareja vertical</option>
+              <option value="4">4 — cuadrícula 2×2</option>
+              <option value="6" selected>6 — cuadrícula 2×3</option>
+              <option value="9">9 — cuadrícula 3×3</option>
+            </optgroup>
+            <optgroup label="Contact sheet (densas)">
+              <option value="12">12 — 3×4</option>
+              <option value="16">16 — 4×4</option>
+              <option value="20">20 — 4×5</option>
+              <option value="25">25 — 5×5</option>
+              <option value="30">30 — 5×6</option>
+            </optgroup>
+          </select>
+        </div>
+        <button class="btn btn--accent" style="width:100%;margin-top:14px;justify-content:center" id="pdf-btn" onclick="exportPdf()">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/><path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/></svg>
+          <span id="pdf-btn-label">Generar PDF</span>
+        </button>
+      </div>
+
+      <div class="side-card">
+        <h4>Resumen</h4>
+        <div class="kv"><span>fotos totales</span><span>{{ images|length }}</span></div>
+        <div class="kv"><span>con coordenadas</span><span>{{ ns.gps }}</span></div>
+        <div class="kv"><span>sin coordenadas</span><span>{{ images|length - ns.gps }}</span></div>
+        {% if images %}
+        <div class="kv"><span>último registro</span><span style="font-family:var(--ff-mono);font-size:10.5px">{{ images[0].created_at[:10] }}</span></div>
+        {% endif %}
+      </div>
+    </aside>
+  </div>
+</main>
+
+<footer class="shell foot">
+  <span>foto_logger</span>
+  <span>{{ images|length }} foto{% if images|length != 1 %}s{% endif %} · :5000</span>
+</footer>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox" style="display:none" role="dialog" aria-modal="true">
+  <button class="lightbox-close" onclick="closeLb()" aria-label="Cerrar">&#215;</button>
+  <button class="lightbox-nav prev" onclick="navLb(-1)" aria-label="Anterior">&#8249;</button>
+  <img id="lb-img" src="" alt="">
+  <video id="lb-video" controls playsinline preload="metadata" style="display:none;max-width:100%;max-height:100%;border-radius:6px;box-shadow:0 30px 80px rgba(0,0,0,0.4)"></video>
+  <button class="lightbox-nav next" onclick="navLb(1)" aria-label="Siguiente">&#8250;</button>
+</div>
+
+<!-- Modal de metadatos EXIF -->
+<div id="meta-modal" class="fl-modal" role="dialog" aria-modal="true" aria-labelledby="meta-title" onclick="if(event.target===this)closeMeta()">
+  <div class="fl-modal-card">
+    <div class="fl-modal-head">
+      <h3 id="meta-title">Metadatos <em>EXIF</em></h3>
+      <button class="fl-modal-x" onclick="closeMeta()" aria-label="Cerrar">&#215;</button>
+    </div>
+    <div id="meta-body" class="fl-modal-body"></div>
+  </div>
+</div>
+
+<!-- Modal de confirmación de eliminación -->
+<div id="del-modal" class="fl-modal" role="dialog" aria-modal="true" aria-labelledby="del-title" onclick="if(event.target===this)closeDelete()">
+  <div class="fl-modal-card fl-modal-card--narrow">
+    <div class="fl-modal-icon fl-modal-icon--danger">
+      <svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg>
+    </div>
+    <h3 id="del-title" class="fl-modal-title">¿Eliminar esta foto?</h3>
+    <p class="fl-modal-text">
+      Se borrarán <strong>el archivo original</strong>, el procesado con la marca, y el registro de la base de datos.
+      Esta acción <em>no se puede deshacer</em>.
+    </p>
+    <p class="fl-modal-meta"><span id="del-filename"></span></p>
+    <div class="fl-modal-actions">
+      <button class="btn btn--ghost" onclick="closeDelete()">Cancelar</button>
+      <form id="del-form" method="POST" style="display:contents">
+        <button type="submit" class="btn btn--danger" id="del-confirm-btn">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg>
+          Eliminar
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<style>
+.fl-modal {
+  display: none; position: fixed; inset: 0; z-index: 1000;
+  background: color-mix(in oklab, oklch(0.12 0.01 60) 70%, transparent);
+  backdrop-filter: blur(6px);
+  align-items: center; justify-content: center; padding: 24px;
+  animation: fade .14s ease;
+}
+.fl-modal.is-open { display: flex; }
+.fl-modal-card {
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  width: 100%; max-width: 560px;
+  max-height: 90vh; overflow: auto;
+  padding: 24px 26px;
+  box-shadow: 0 30px 80px rgba(0,0,0,0.35);
+}
+.fl-modal-card--narrow { max-width: 440px; text-align: center; padding: 28px 28px 22px; }
+.fl-modal-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+.fl-modal-head h3 {
+  font-family: var(--ff-display); font-size: 22px; font-weight: 400;
+  letter-spacing: -0.015em; margin: 0;
+}
+.fl-modal-head em { font-style: italic; color: var(--accent-ink); }
+.fl-modal-x {
+  background: transparent; border: 0; cursor: pointer;
+  font-size: 22px; line-height: 1; color: var(--ink-mute);
+  padding: 4px 8px; border-radius: 8px;
+}
+.fl-modal-x:hover { background: var(--paper-tint); color: var(--ink); }
+.fl-modal-body { font-size: 14px; line-height: 1.55; }
+.fl-modal-icon {
+  width: 56px; height: 56px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  margin: 0 auto 14px;
+}
+.fl-modal-icon--danger {
+  background: color-mix(in oklab, oklch(0.6 0.18 25) 14%, var(--paper));
+  color: oklch(0.5 0.18 25);
+}
+.fl-modal-title {
+  font-family: var(--ff-display); font-size: 22px; font-weight: 400;
+  letter-spacing: -0.015em; margin: 0 0 10px;
+}
+.fl-modal-text { color: var(--ink-mute); margin: 0 0 8px; font-size: 14.5px; line-height: 1.5; }
+.fl-modal-text em { font-style: italic; color: var(--ink-soft); }
+.fl-modal-meta {
+  font-family: var(--ff-mono); font-size: 12px; color: var(--ink-faint);
+  background: var(--paper-tint); border-radius: 8px;
+  padding: 8px 12px; margin: 6px 0 18px;
+  word-break: break-all;
+}
+.fl-modal-actions { display: flex; gap: 10px; justify-content: center; }
+.fl-modal-actions .btn { min-width: 120px; justify-content: center; }
+.fl-meta-row {
+  display: flex; gap: 10px; padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fl-meta-row:last-child { border-bottom: 0; }
+.fl-meta-label { min-width: 110px; color: var(--ink-mute); font-size: 13px; }
+.fl-meta-value { flex: 1; color: var(--ink); font-family: var(--ff-mono); font-size: 13px; word-break: break-word; }
+
+/* Badge VIDEO en frames que contienen video */
+.frame-video-badge {
+  position: absolute;
+  top: 10px; left: 12px;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  background: rgba(20, 14, 8, 0.78);
+  color: rgba(255, 235, 210, 0.96);
+  font-family: var(--ff-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(6px);
+  z-index: 2;
+}
+.frame--video .frame-overlay {
+  background: linear-gradient(180deg, rgba(0,0,0,0.18) 0, transparent 40%, transparent 50%, rgba(0,0,0,0.55) 100%);
+  opacity: 1;
+}
+
+/* PDF — selector de fotos por página, dentro del side-card */
+.pdf-pp {
+  margin-top: 14px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.pdf-pp label {
+  font-family: var(--ff-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+}
+.pdf-pp select.select {
+  width: 100%;
+  font-size: 13px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-mute) 50%),
+    linear-gradient(135deg, var(--ink-mute) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 32px;
+  appearance: none;
+}
+</style>
+
+</div><!-- .page -->
+
+<script>
+/* ── Theme toggle ── */
+(function () {
+  var saved = localStorage.getItem('fl-theme') || 'light';
+  document.documentElement.dataset.theme = saved;
+  document.getElementById('theme-btn').addEventListener('click', function () {
+    var t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem('fl-theme', t);
+  });
+})();
+
+/* ── Clock ── */
+(function () {
+  var el = document.getElementById('ts-clock');
+  function tick() {
+    var d = new Date();
+    el.textContent = d.getHours().toString().padStart(2,'0') + ':' +
+                     d.getMinutes().toString().padStart(2,'0') + ':' +
+                     d.getSeconds().toString().padStart(2,'0');
+  }
+  tick(); setInterval(tick, 1000);
+})();
+
+/* ── Month filter ── */
+function filterMonth(btn, month) {
+  document.querySelectorAll('#filterbar .chip').forEach(function(c){ c.classList.remove('active'); });
+  btn.classList.add('active');
+  var frames = document.querySelectorAll('#gallery .frame, #gallery .month-group');
+  frames.forEach(function(el) {
+    if (month === 'all') { el.style.display = ''; }
+    else { el.style.display = el.dataset.month === month ? '' : 'none'; }
+  });
+}
+
+/* ── Lightbox ── */
+var lbFrames = [];
+var lbIdx = 0;
+
+function openLb(frame) {
+  lbFrames = Array.from(document.querySelectorAll('#gallery .frame:not([style*="display: none"])'));
+  lbIdx = lbFrames.indexOf(frame);
+  showLb();
+}
+function showLb() {
+  var f = lbFrames[lbIdx];
+  var img = document.getElementById('lb-img');
+  var vid = document.getElementById('lb-video');
+  var isVideo = f.dataset.type === 'video';
+  if (isVideo) {
+    img.style.display = 'none';
+    img.removeAttribute('src');
+    vid.src = f.dataset.src;
+    vid.style.display = 'block';
+    vid.load();
+  } else {
+    vid.pause();
+    vid.removeAttribute('src');
+    vid.load();
+    vid.style.display = 'none';
+    img.style.display = '';
+    img.src = f.dataset.src;
+  }
+  document.getElementById('lightbox').style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+}
+function closeLb() {
+  var vid = document.getElementById('lb-video');
+  vid.pause();
+  vid.removeAttribute('src');
+  vid.load();
+  document.getElementById('lightbox').style.display = 'none';
+  document.body.style.overflow = '';
+}
+function navLb(d) {
+  lbIdx = (lbIdx + d + lbFrames.length) % lbFrames.length;
+  showLb();
+}
+document.getElementById('lightbox').addEventListener('click', function(e) {
+  if (e.target === this) closeLb();
+});
+document.addEventListener('keydown', function(e) {
+  if (document.getElementById('lightbox').style.display !== 'none') {
+    if (e.key === 'Escape') closeLb();
+    if (e.key === 'ArrowLeft') navLb(-1);
+    if (e.key === 'ArrowRight') navLb(1);
+  }
+});
+
+/* ── Calendar ── */
+var MESES   = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+var MESES_L = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+
+/* Build month→days map from images in DOM */
+var photoDays = {};
+document.querySelectorAll('#gallery .frame').forEach(function(f) {
+  var ts = f.dataset.ts || '';
+  if (!ts) return;
+  var mk = ts.slice(0,7); var day = parseInt(ts.slice(8,10), 10);
+  if (!photoDays[mk]) photoDays[mk] = new Set();
+  photoDays[mk].add(day);
+});
+
+var calYear = new Date().getFullYear();
+var calMon  = new Date().getMonth() + 1;
+
+function pad(n) { return String(n).padStart(2,'0'); }
+
+function calRender() {
+  var mk = calYear + '-' + pad(calMon);
+  var mesL = MESES_L[calMon - 1];
+  document.getElementById('cal-title').innerHTML = mesL + ' <em>' + calYear + '</em>';
+  document.getElementById('pdf-btn-label').textContent = 'Generar  ' + mesL + ' · ' + calYear;
+
+  var first = new Date(calYear, calMon-1, 1);
+  var dow = (first.getDay() + 6) % 7;
+  var dim = new Date(calYear, calMon, 0).getDate();
+  var prevDim = new Date(calYear, calMon-1, 0).getDate();
+  var days = photoDays[mk] || new Set();
+
+  var cells = '';
+  for (var i = dow-1; i >= 0; i--) {
+    cells += '<button class="cal-day dim">' + (prevDim - i) + '</button>';
+  }
+  for (var d = 1; d <= dim; d++) {
+    var cls = 'cal-day' + (days.has(d) ? ' has' : '');
+    cells += '<button class="' + cls + '">' + d + '</button>';
+  }
+  var filled = dow + dim;
+  while (filled % 7) { cells += '<button class="cal-day dim">' + (filled - dow - dim + 1) + '</button>'; filled++; }
+
+  var grid = document.getElementById('cal-grid');
+  while (grid.children.length > 7) grid.removeChild(grid.lastChild);
+  grid.insertAdjacentHTML('beforeend', cells);
+}
+
+function calStep(d) {
+  calMon += d;
+  if (calMon > 12) { calMon = 1; calYear++; }
+  if (calMon < 1)  { calMon = 12; calYear--; }
+  calRender();
+}
+function exportPdf() {
+  var pp = document.getElementById('pdf-per-page').value || '6';
+  window.location.href = '/pdf/' + calYear + '-' + pad(calMon) + '?per_page=' + pp;
+}
+
+calRender();
+
+/* ── Helpers de modales ── */
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/* ── Metadatos EXIF ── */
+function metaRow(label, value) {
+  if (value === null || value === undefined || value === '') return '';
+  return '<div class="fl-meta-row">' +
+         '<span class="fl-meta-label">' + escapeHtml(label) + '</span>' +
+         '<span class="fl-meta-value">' + escapeHtml(value) + '</span></div>';
+}
+function showMeta(filename) {
+  var body = document.getElementById('meta-body');
+  body.innerHTML = '<p style="opacity:.6;margin:0">Cargando…</p>';
+  document.getElementById('meta-modal').classList.add('is-open');
+  fetch('/metadata/' + encodeURIComponent(filename), { headers: { 'Accept': 'application/json' } })
+    .then(function(r){
+      var ct = r.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        return r.text().then(function(t){
+          throw new Error('Respuesta no-JSON del servidor (HTTP ' + r.status + '). ' +
+                          'Reinicia el servidor para cargar el endpoint /metadata.');
+        });
+      }
+      return r.json().then(function(j){
+        if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        return j;
+      });
+    })
+    .then(function(d){
+      var size = d.size ? (d.size[0] + ' × ' + d.size[1] + ' px') : null;
+      var gps = d.gps || {};
+      var gpsTxt = gps.dms ? gps.dms : (gps.lat != null ? gps.lat + ', ' + gps.lon : null);
+      if (gps.altitude_m != null) gpsTxt = (gpsTxt ? gpsTxt + ' · ' : '') + gps.altitude_m + ' m';
+      body.innerHTML =
+        metaRow('Archivo',  filename) +
+        metaRow('Cámara',   d.camera) +
+        metaRow('Lente',    d.lens) +
+        metaRow('Fecha',    d.datetime) +
+        metaRow('Tamaño',   size) +
+        metaRow('Formato',  d.format) +
+        metaRow('Ajustes',  d.settings) +
+        metaRow('GPS',      gpsTxt);
+    })
+    .catch(function(e){
+      body.innerHTML = '<p style="color:oklch(0.5 0.18 25);margin:0">' + escapeHtml(e.message) + '</p>';
+    });
+}
+function closeMeta() { document.getElementById('meta-modal').classList.remove('is-open'); }
+
+/* ── Confirmar eliminación ── */
+function askDelete(filename) {
+  document.getElementById('del-filename').textContent = filename;
+  document.getElementById('del-form').action = '/delete/' + encodeURIComponent(filename);
+  document.getElementById('del-modal').classList.add('is-open');
+}
+function closeDelete() { document.getElementById('del-modal').classList.remove('is-open'); }
+
+document.addEventListener('keydown', function(e){
+  if (e.key !== 'Escape') return;
+  if (document.getElementById('meta-modal').classList.contains('is-open')) closeMeta();
+  if (document.getElementById('del-modal').classList.contains('is-open')) closeDelete();
+});
+</script>
+<script src="/static/fl-nav.js?v=20260515i" defer></script>
+</body>
+</html>

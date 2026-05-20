@@ -1,0 +1,16 @@
+{
+  "name": "foto_logger",
+  "short_name": "foto_logger",
+  "description": "Registro local de fotos con timestamp y coordenadas GPS quemadas en la imagen.",
+  "start_url": "/gallery",
+  "display": "standalone",
+  "background_color": "#f4f1ea",
+  "theme_color": "#f4f1ea",
+  "orientation": "any",
+  "lang": "es",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

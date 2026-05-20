@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="es" data-theme="light" data-typo="mixed">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#272318" media="(prefers-color-scheme: dark)">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <title>Confirmar — foto_logger</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=20260515i">
+  <style>
+    .m-card {
+      border: 1px solid var(--line); border-radius: 14px;
+      padding: 18px 20px; background: var(--paper); margin-bottom: 16px;
+    }
+    .m-card .label {
+      font-family: var(--ff-mono); font-size: 11px; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--ink-mute); margin-bottom: 10px;
+    }
+    .m-photos { display: flex; align-items: center; gap: 14px; }
+    .m-photos .avatar {
+      width: 56px; height: 56px; border-radius: 14px;
+      background: var(--accent-soft); color: var(--accent-ink);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; flex-shrink: 0;
+    }
+    .m-photos .count { font-weight: 600; font-size: 15px; }
+    .m-photos .names { color: var(--ink-mute); font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .m-locrow { display: flex; gap: 8px; }
+    .m-locrow input { flex: 1; }
+    .m-search-btn {
+      flex-shrink: 0; width: 44px; height: 44px;
+      border: 1px solid var(--line); background: var(--paper);
+      border-radius: 12px; color: var(--ink-soft); cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .m-search-btn:hover { background: var(--paper-tint); color: var(--ink); }
+    .geo-pill {
+      display: none; margin-top: 10px; padding: 8px 12px;
+      border-radius: 10px; font-size: 13px;
+      font-family: var(--ff-mono);
+    }
+    .geo-pill.show { display: block; }
+    .geo-pill.geo-ok { background: color-mix(in oklab, var(--good, oklch(0.7 0.13 145)) 14%, var(--paper)); color: var(--good, oklch(0.45 0.13 145)); }
+    .geo-pill.geo-error { background: color-mix(in oklab, oklch(0.6 0.18 25) 12%, var(--paper)); color: oklch(0.4 0.18 25); }
+    .geo-pill.geo-loading { background: var(--paper-tint); color: var(--ink-mute); }
+    .m-sticky {
+      position: sticky; bottom: 0; left: 0; right: 0;
+      padding: 14px 0 20px; margin-top: 18px;
+      background: linear-gradient(to top, var(--bg) 70%, transparent);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .m-sticky .btn { width: 100%; justify-content: center; }
+    @media (max-width: 640px) {
+      .nav { gap: 4px; }
+      .nav-link { padding: 6px 10px; font-size: 13px; }
+      .brand-tag { display: none; }
+      .page-title { font-size: 30px; }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+
+<header class="topbar">
+  <div class="shell topbar-inner">
+    <a href="/" class="brand"><span class="brand-mark"></span>foto_logger<span class="brand-tag">v0.4</span></a>
+    <nav class="nav" id="primary-nav" aria-label="Navegación principal">
+      <a class="nav-link" href="/gallery">Galería</a>
+      <a class="nav-link" href="/upload">Subir fotos</a>
+      <a class="nav-link active" href="/mobile"><span class="dot"></span> Móvil</a>
+    </nav>
+    <div class="topbar-right">
+      <button class="iconbtn" id="theme-btn" title="Tema" aria-label="Cambiar tema">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708z"/></svg>
+      </button>
+      <button class="nav-burger" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="primary-nav">
+        <span class="b-bar" aria-hidden="true"></span>
+      </button>
+    </div>
+  </div>
+</header>
+<button class="nav-scrim" type="button" tabindex="-1" aria-label="Cerrar menú"></button>
+
+<main class="shell">
+  <div class="page-head">
+    <div>
+      <div class="stepper" style="margin-bottom:16px">
+        <span class="pill"><span class="n">1</span> Seleccionar</span>
+        <span class="bar"></span>
+        <span class="pill active"><span class="n">2</span> Confirmar <em>dónde</em></span>
+        <span class="bar"></span>
+        <span class="pill"><span class="n">3</span> Guardar</span>
+      </div>
+      <h1 class="page-title">Confirma la <em style="color:var(--accent-ink);font-style:italic">ubicación</em>.</h1>
+      <p class="page-sub">Una sola ubicación para todas las fotos del lote. Si no tienes coordenadas claras, déjalas vacías y se guardarán sin marca.</p>
+    </div>
+  </div>
+
+  <div class="m-card">
+    <div class="label">Fotos listas</div>
+    <div class="m-photos">
+      <div class="avatar">
+        <svg width="22" height="22" viewBox="0 0 16 16" fill="currentColor"><path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"/><path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2h-12zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1h12z"/></svg>
+      </div>
+      <div style="min-width:0;flex:1">
+        <div class="count">{{ pending|length }} foto{% if pending|length != 1 %}s{% endif %}</div>
+        <div class="names">
+          {% for item in pending[:3] %}{{ item.original_name }}{% if not loop.last %}, {% endif %}{% endfor %}{% if pending|length > 3 %} y {{ pending|length - 3 }} más{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <form method="POST" id="m-form">
+    <div class="m-card">
+      <div class="label">Ubicación (opcional)</div>
+
+      {% if gps_any %}
+      <p class="t-eyebrow" style="color:var(--accent-ink);margin:0 0 10px"><span class="dot" style="display:inline-block;width:6px;height:6px;background:currentColor;border-radius:50%;margin-right:6px"></span> GPS detectado — coordenadas pre-rellenadas</p>
+      {% endif %}
+
+      <label for="m-loc" class="field-label" style="display:block;margin-bottom:6px">Dirección o coordenadas</label>
+      <p class="t-meta muted" style="margin:0 0 10px">
+        Ej: <em>Medellín, Colombia</em> · <em>6°15'34" N 75°35'35" O</em> · <em>6.259, -75.593</em>
+      </p>
+
+      <div class="m-locrow">
+        <input type="text" id="m-loc" name="location" class="input"
+               placeholder="Dirección o coordenadas…"
+               value="{{ (ref_lat ~ ', ' ~ ref_lon) if ref_lat is not none else '' }}"
+               autocomplete="off" autocorrect="off" spellcheck="false">
+        <button type="button" class="m-search-btn" id="m-search-btn" title="Buscar" aria-label="Buscar">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="7" cy="7" r="5"/><path d="M11 11l3 3"/>
+          </svg>
+        </button>
+      </div>
+
+      <input type="hidden" id="m-lat" name="latitude" value="{{ ref_lat if ref_lat is not none else '' }}">
+      <input type="hidden" id="m-lon" name="longitude" value="{{ ref_lon if ref_lon is not none else '' }}">
+
+      <div class="geo-pill" id="m-geo-pill"></div>
+    </div>
+
+    <div class="m-sticky">
+      <button type="submit" class="btn btn--accent btn--lg" id="m-save-btn">
+        <span id="m-save-text">Guardar {{ pending|length }} foto{% if pending|length != 1 %}s{% endif %}</span>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z"/></svg>
+      </button>
+      <button type="button" class="btn btn--ghost" id="m-skip-btn">Guardar sin ubicación</button>
+    </div>
+  </form>
+</main>
+
+<footer class="shell foot"><span>foto_logger</span><span>móvil · paso 2 de 3</span></footer>
+</div>
+
+<script>
+(function(){var s=localStorage.getItem('fl-theme')||'light';document.documentElement.dataset.theme=s;document.getElementById('theme-btn').addEventListener('click',function(){var t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;localStorage.setItem('fl-theme',t);});})();
+(function () {
+  var locInput  = document.getElementById('m-loc');
+  var latField  = document.getElementById('m-lat');
+  var lonField  = document.getElementById('m-lon');
+  var pill      = document.getElementById('m-geo-pill');
+  var searchBtn = document.getElementById('m-search-btn');
+  var saveBtn   = document.getElementById('m-save-btn');
+  var saveText  = document.getElementById('m-save-text');
+  var skipBtn   = document.getElementById('m-skip-btn');
+
+  function setPill(text, type) {
+    pill.textContent = text;
+    pill.className = 'geo-pill show ' + type;
+  }
+
+  function doSearch() {
+    var q = locInput.value.trim();
+    if (!q) return;
+    setPill('Buscando…', 'geo-loading');
+    fetch('/geocode?q=' + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error) {
+          setPill('⚠ ' + data.error, 'geo-error');
+          latField.value = ''; lonField.value = '';
+        } else {
+          latField.value = data.lat; lonField.value = data.lon;
+          var label = data.source === 'geocode' && data.display
+            ? data.display.substring(0, 70) + (data.display.length > 70 ? '…' : '')
+            : data.lat + ', ' + data.lon;
+          setPill('📍 ' + label, 'geo-ok');
+        }
+      })
+      .catch(function () { setPill('⚠ Sin conexión.', 'geo-error'); });
+  }
+
+  searchBtn.addEventListener('click', doSearch);
+  locInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); doSearch(); }
+  });
+
+  document.getElementById('m-form').addEventListener('submit', function () {
+    saveBtn.disabled = true; saveText.textContent = 'Guardando…';
+  });
+
+  if (latField.value && lonField.value) {
+    setPill('📍 ' + latField.value + ', ' + lonField.value + ' (GPS)', 'geo-ok');
+  }
+
+  skipBtn.addEventListener('click', function () {
+    latField.value = ''; lonField.value = ''; locInput.value = '';
+    document.getElementById('m-form').submit();
+  });
+})();
+</script>
+<script src="/static/fl-nav.js?v=20260515i" defer></script>
+</body>
+</html>

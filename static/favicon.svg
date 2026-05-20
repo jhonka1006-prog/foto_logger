@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="foto_logger">
+  <title>foto_logger</title>
+  <!-- Fondo papel cálido -->
+  <rect width="64" height="64" rx="12" fill="#F4F1EA"/>
+  <!-- Marco terracota — replica el brand-mark del header -->
+  <rect x="10" y="10" width="44" height="44" rx="6" fill="#C2552A"/>
+  <!-- Hueco central papel — crea el efecto "frame" inset -->
+  <rect x="18" y="18" width="28" height="28" rx="3" fill="#F4F1EA"/>
+  <!-- Cuadrado interior terracota — sello -->
+  <rect x="24" y="24" width="16" height="16" rx="2" fill="#C2552A"/>
+</svg>

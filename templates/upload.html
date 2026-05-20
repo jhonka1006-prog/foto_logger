@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="es" data-theme="light" data-typo="mixed">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#272318" media="(prefers-color-scheme: dark)">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <title>Subir fotos — foto_logger</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=20260515i">
+</head>
+<body>
+<div class="page">
+
+<header class="topbar">
+  <div class="shell topbar-inner">
+    <a href="/" class="brand"><span class="brand-mark"></span>foto_logger<span class="brand-tag">v0.4</span></a>
+    <nav class="nav" id="primary-nav" aria-label="Navegación principal">
+      <a class="nav-link" href="/gallery">Galería</a>
+      <a class="nav-link active" href="/upload"><span class="dot"></span> Subir fotos</a>
+      <a class="nav-link" href="/mobile">Móvil</a>
+    </nav>
+    <div class="topbar-right">
+      <button class="iconbtn" id="theme-btn" title="Tema">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708z"/></svg>
+      </button>
+      <button class="nav-burger" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="primary-nav">
+        <span class="b-bar" aria-hidden="true"></span>
+      </button>
+    </div>
+  </div>
+</header>
+<button class="nav-scrim" type="button" tabindex="-1" aria-label="Cerrar menú"></button>
+
+{% with messages = get_flashed_messages() %}
+{% if messages %}
+<div class="shell flash-bar">
+  {% for msg in messages %}<div class="flash-msg">{{ msg }}</div>{% endfor %}
+</div>
+{% endif %}
+{% endwith %}
+
+<main class="shell">
+  <div class="page-head">
+    <div>
+      <div class="stepper" style="margin-bottom:16px">
+        <span class="pill active"><span class="n">1</span> Seleccionar</span>
+        <span class="bar"></span>
+        <span class="pill"><span class="n">2</span> Confirmar coordenadas</span>
+        <span class="bar"></span>
+        <span class="pill"><span class="n">3</span> Guardar</span>
+      </div>
+      <h1 class="page-title">Sube tus fotos.</h1>
+      <p class="page-sub">Arrastra o selecciona cuántas quieras. La fecha se lee del archivo y la ubicación se confirma en el siguiente paso.</p>
+    </div>
+  </div>
+
+  <form method="POST" enctype="multipart/form-data" id="upload-form">
+    <input id="file-input" type="file" name="image"
+           accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp,.mp4,.mov,.m4v,.webm"
+           multiple style="display:none" onchange="onFilePick(this.files)">
+
+    <div class="dropzone" id="dropzone"
+         onclick="document.getElementById('file-input').click()"
+         ondragover="onDragOver(event)" ondragleave="onDragLeave()" ondrop="onDrop(event)"
+         role="button" tabindex="0"
+         onkeydown="if(event.key==='Enter'||event.key===' '){document.getElementById('file-input').click();}">
+      <div class="dropzone-icon">
+        <svg width="28" height="28" viewBox="0 0 16 16" fill="currentColor"><path d="M4.502 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z"/><path d="M14.002 13a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2V5A2 2 0 0 1 2 3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-1.998 2zM14 2H4a1 1 0 0 0-1 1h9.002a2 2 0 0 1 2 2v7A1 1 0 0 0 15 11V3a1 1 0 0 0-1-1zM2.002 4a1 1 0 0 0-1 1v8l2.646-2.354a.5.5 0 0 1 .63-.062l2.66 1.773 3.71-3.71a.5.5 0 0 1 .577-.094l1.777 1.947V5a1 1 0 0 0-1-1h-10z"/></svg>
+      </div>
+      <h2>Arrastra fotos aquí o <em style="color:var(--accent-ink);font-style:italic">elige</em> del disco</h2>
+      <p>Soportamos formatos comunes y los pesados — heic y tiff entre ellos.</p>
+      <div class="formats">
+        <span>JPG</span><span>PNG</span><span>WEBP</span><span>HEIC</span><span>TIFF</span><span>BMP</span>
+        <span style="background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-soft)">MP4</span>
+        <span style="background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-soft)">MOV</span>
+      </div>
+    </div>
+
+    <div id="queue-wrap" style="margin-top:24px;display:none">
+      <div class="row" style="margin-bottom:10px">
+        <span class="t-eyebrow" id="queue-label">Cola · 0 archivos</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn--quiet btn--sm" onclick="clearQueue()">× Vaciar</button>
+      </div>
+      <div class="upload-list" id="file-list"></div>
+    </div>
+
+    <div class="row" style="justify-content:flex-end;margin-top:24px;padding-bottom:80px">
+      <span class="muted t-meta" id="continue-hint">Selecciona al menos una foto.</span>
+      <span class="spacer"></span>
+      <a class="btn btn--ghost" href="/gallery">Cancelar</a>
+      <button type="submit" class="btn btn--accent" id="continue-btn" disabled aria-disabled="true">
+        Continuar
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z"/></svg>
+      </button>
+    </div>
+  </form>
+</main>
+
+<footer class="shell foot"><span>foto_logger</span><span>paso 1 de 3</span></footer>
+</div>
+<script>
+(function(){var s=localStorage.getItem('fl-theme')||'light';document.documentElement.dataset.theme=s;document.getElementById('theme-btn').addEventListener('click',function(){var t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;localStorage.setItem('fl-theme',t);});})();
+var pickedFiles=[];
+function fmtSize(b){if(b<1024)return b+' B';if(b<1048576)return (b/1024).toFixed(1)+' KB';return (b/1048576).toFixed(1)+' MB';}
+function renderQueue(){
+  var n=pickedFiles.length,wrap=document.getElementById('queue-wrap'),btn=document.getElementById('continue-btn');
+  if(!n){wrap.style.display='none';btn.disabled=true;btn.setAttribute('aria-disabled','true');document.getElementById('continue-hint').textContent='Selecciona al menos una foto.';return;}
+  wrap.style.display='';btn.disabled=false;btn.removeAttribute('aria-disabled');
+  document.getElementById('queue-label').textContent='Cola · '+n+' '+(n===1?'archivo':'archivos');
+  document.getElementById('continue-hint').textContent='Continuarás a confirmar '+(n===1?'la ubicación.':n+' ubicaciones.');
+  var list=document.getElementById('file-list');list.innerHTML='';
+  pickedFiles.forEach(function(f,i){
+    var row=document.createElement('div');row.className='upload-row';
+    var th=document.createElement('div');th.className='upload-thumb';th.style.cssText='display:flex;align-items:center;justify-content:center;font-size:22px';th.textContent='🖼';
+    if(f.type&&f.type.startsWith('image/')){var r=new FileReader();r.onload=(function(el){return function(e){el.style.backgroundImage='url('+e.target.result+')';el.style.backgroundSize='cover';el.style.backgroundPosition='center';el.textContent='';};})(th);r.readAsDataURL(f);}
+    var info=document.createElement('div');
+    var nm=document.createElement('div');nm.className='upload-name';nm.textContent=f.name;
+    var mt=document.createElement('div');mt.className='upload-meta';mt.textContent=(f.type||'image/jpeg').replace('image/','').toUpperCase()+' · listo';
+    info.appendChild(nm);info.appendChild(mt);
+    var sz=document.createElement('div');sz.className='upload-size';sz.textContent=fmtSize(f.size);
+    var rm=document.createElement('button');rm.type='button';rm.className='x';rm.textContent='×';
+    rm.addEventListener('click',(function(idx){return function(){pickedFiles.splice(idx,1);renderQueue();};})(i));
+    row.appendChild(th);row.appendChild(info);row.appendChild(sz);row.appendChild(rm);list.appendChild(row);
+  });
+}
+function onFilePick(files){pickedFiles=pickedFiles.concat(Array.from(files));renderQueue();}
+function clearQueue(){pickedFiles=[];renderQueue();}
+function onDragOver(e){e.preventDefault();document.getElementById('dropzone').classList.add('dragover');}
+function onDragLeave(){document.getElementById('dropzone').classList.remove('dragover');}
+function onDrop(e){e.preventDefault();document.getElementById('dropzone').classList.remove('dragover');if(e.dataTransfer.files&&e.dataTransfer.files.length)onFilePick(e.dataTransfer.files);}
+document.getElementById('upload-form').addEventListener('submit',function(e){
+  if(!pickedFiles.length){e.preventDefault();return;}
+  var dt=new DataTransfer();pickedFiles.forEach(function(f){dt.items.add(f);});
+  document.getElementById('file-input').files=dt.files;
+});
+</script>
+<script src="/static/fl-nav.js?v=20260515i" defer></script>
+</body>
+</html>

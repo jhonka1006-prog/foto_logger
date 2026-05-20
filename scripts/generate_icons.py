@@ -1,0 +1,62 @@
+"""Genera apple-touch-icon.png, icon-192.png, icon-512.png a partir del SVG.
+
+Uso:
+    python scripts/generate_icons.py
+
+Pillow no renderiza SVG directamente; replicamos el motif del favicon
+con primitivas geometricas. Una sola fuente de verdad: el dict `MOTIF`.
+"""
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).parent.parent
+STATIC = ROOT / "static"
+
+# Misma paleta que static/favicon.svg
+PAPER = (244, 241, 234)
+ACCENT = (194, 85, 42)
+
+# Geometría relativa al lienzo 64×64 del SVG.
+MOTIF = [
+    # (color, x, y, w, h, radius_ratio)
+    (PAPER,  0, 0, 64, 64, 0.1875),    # fondo
+    (ACCENT, 10, 10, 44, 44, 0.136),   # marco terracota
+    (PAPER,  18, 18, 28, 28, 0.107),   # hueco central
+    (ACCENT, 24, 24, 16, 16, 0.125),   # sello
+]
+
+
+def _round_rect(draw, xy, radius, fill):
+    """Pillow ≥8.0 trae rounded_rectangle nativo."""
+    draw.rounded_rectangle(xy, radius=radius, fill=fill)
+
+
+def render(size: int) -> Image.Image:
+    img = Image.new("RGB", (size, size), PAPER)
+    draw = ImageDraw.Draw(img)
+    scale = size / 64
+    for color, x, y, w, h, r_ratio in MOTIF:
+        sx = int(x * scale)
+        sy = int(y * scale)
+        sw = int(w * scale)
+        sh = int(h * scale)
+        radius = int(min(sw, sh) * r_ratio)
+        _round_rect(draw, (sx, sy, sx + sw, sy + sh), radius, color)
+    return img
+
+
+def main():
+    targets = [
+        ("apple-touch-icon.png", 180),
+        ("icon-192.png", 192),
+        ("icon-512.png", 512),
+    ]
+    for name, size in targets:
+        path = STATIC / name
+        render(size).save(path, format="PNG", optimize=True)
+        print(f"  ✓ {path.relative_to(ROOT)} ({size}×{size})")
+
+
+if __name__ == "__main__":
+    main()

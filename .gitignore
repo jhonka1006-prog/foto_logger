@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+*.db
+data/images_original/*
+data/images_processed/*
+data/exports/*
+.pytest_cache/
+*.egg-info/
+dist/
+.env
