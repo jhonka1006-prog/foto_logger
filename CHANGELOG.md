@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.7.0 — 2026-08-22
+
+- Edición masiva de fecha y hora antes de importar un lote.
+- Verificación y aplicación de una misma dirección, ciudad y país a todo el lote.
+- La tabla de confirmación oculta latitud/longitud y calcula las coordenadas internamente.
+- Edición individual de fecha y dirección conservada para cada archivo.
+- Opción para quitar la ubicación y las coordenadas de todos los elementos del lote.
+- Código, nombre de archivo y tipo permanecen protegidos para preservar los originales.
+
 ## v1.6.1 — 2026-08-22
 
 - Colombia es la región predeterminada al buscar una dirección.

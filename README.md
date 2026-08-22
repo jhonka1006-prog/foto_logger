@@ -19,7 +19,8 @@ La versión actual del bundle es **1.6.0**, con identificador
   (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF y SRW).
 - Vídeos MP4, MOV, M4V y WebM mediante FFmpeg y ffprobe incluidos en el bundle.
 - Lectura de fecha, GPS, altitud, cámara y lente cuando el archivo los contiene.
-- Confirmación y corrección de fecha, dirección y coordenadas antes de importar.
+- Confirmación individual o masiva de fecha y dirección antes de importar; las coordenadas
+  se resuelven automáticamente según la ciudad y el país seleccionados.
 - Preservación verificable del original mediante SHA-256.
 - Derivados JPEG/MP4 con fecha, dirección y coordenadas impresas y miniaturas separadas.
 - Galería con búsqueda, orden, vistas por fecha y tipo, previsualización y metadata.

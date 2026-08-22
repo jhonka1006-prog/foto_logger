@@ -45,6 +45,7 @@ from app.location_service import (
     COLOMBIAN_CITIES,
     COUNTRY_OPTIONS,
     DEFAULT_COUNTRY,
+    GeocodedAddress,
     GeocodingError,
     geocode_address,
 )
@@ -59,13 +60,85 @@ class ImportConfirmationDialog(QDialog):
     def __init__(self, candidates: list[ImportCandidate], parent: QWidget | None = None):
         super().__init__(parent)
         self.candidates = candidates
+        self._resolved_rows: dict[int, GeocodedAddress] = {}
+        self._forced_clear_rows: set[int] = set()
         self.setWindowTitle("Confirmar importación")
-        self.resize(900, min(650, 240 + len(candidates) * 45))
+        self.resize(1080, min(760, 390 + len(candidates) * 42))
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Revisa la fecha y las coordenadas antes de crear derivados."))
-        self.table = QTableWidget(len(candidates), 7)
+        intro = QLabel(
+            "Edita cada fecha o dirección en la tabla, o aplica un mismo valor a todo el lote. "
+            "Las coordenadas se calculan automáticamente desde la dirección."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        bulk_date_row = QHBoxLayout()
+        bulk_date_row.setSpacing(10)
+        bulk_date_label = QLabel("Fecha y hora para todo el lote")
+        bulk_date_label.setObjectName("metaLabel")
+        self.bulk_datetime = QDateTimeEdit()
+        self.bulk_datetime.setObjectName("bulkDateTime")
+        self.bulk_datetime.setCalendarPopup(True)
+        self.bulk_datetime.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        first_date = QDateTime.fromString(candidates[0].captured_at, "yyyy-MM-dd HH:mm:ss")
+        self.bulk_datetime.setDateTime(
+            first_date if first_date.isValid() else QDateTime.currentDateTime()
+        )
+        self.apply_date_button = QPushButton("Aplicar fecha a todos")
+        self.apply_date_button.setObjectName("secondaryButton")
+        self.apply_date_button.setAccessibleName("Aplicar la misma fecha y hora a todo el lote")
+        self.apply_date_button.clicked.connect(self._apply_date_all)
+        bulk_date_row.addWidget(bulk_date_label)
+        bulk_date_row.addWidget(self.bulk_datetime, 1)
+        bulk_date_row.addWidget(self.apply_date_button)
+        layout.addLayout(bulk_date_row)
+
+        bulk_address_row = QHBoxLayout()
+        bulk_address_row.setSpacing(10)
+        bulk_address_label = QLabel("Dirección para todo el lote")
+        bulk_address_label.setObjectName("metaLabel")
+        self.bulk_address = QLineEdit(self._common_address())
+        self.bulk_address.setObjectName("bulkAddress")
+        self.bulk_address.setPlaceholderText("Ejemplo: Plaza Botero")
+        self.bulk_address.setAccessibleName("Dirección para todo el lote")
+        self.bulk_city = QComboBox()
+        self.bulk_city.setObjectName("bulkCity")
+        self.bulk_city.setEditable(True)
+        self.bulk_city.addItems(COLOMBIAN_CITIES)
+        self.bulk_city.setCurrentIndex(-1)
+        self.bulk_city.setEditText(self._common_location_value("city"))
+        city_input = self.bulk_city.lineEdit()
+        if city_input is not None:
+            city_input.setPlaceholderText("Ciudad")
+        self.bulk_city.setAccessibleName("Ciudad para las direcciones del lote")
+        self.bulk_country = QComboBox()
+        self.bulk_country.setObjectName("bulkCountry")
+        self.bulk_country.addItems(COUNTRY_OPTIONS)
+        self.bulk_country.setCurrentText(self._common_location_value("country") or DEFAULT_COUNTRY)
+        self.bulk_country.setAccessibleName("País para las direcciones del lote")
+        self.apply_address_button = QPushButton("Verificar y aplicar a todos")
+        self.apply_address_button.setObjectName("secondaryButton")
+        self.apply_address_button.setAccessibleName(
+            "Verificar la dirección y aplicarla a todo el lote"
+        )
+        self.apply_address_button.clicked.connect(self._apply_address_all)
+        bulk_address_row.addWidget(bulk_address_label)
+        bulk_address_row.addWidget(self.bulk_address, 2)
+        bulk_address_row.addWidget(self.bulk_city, 1)
+        bulk_address_row.addWidget(self.bulk_country, 1)
+        bulk_address_row.addWidget(self.apply_address_button)
+        layout.addLayout(bulk_address_row)
+
+        self.bulk_status = QLabel(
+            "Región predeterminada: Colombia. Código, archivo y tipo se mantienen protegidos."
+        )
+        self.bulk_status.setObjectName("metaLabel")
+        self.bulk_status.setWordWrap(True)
+        layout.addWidget(self.bulk_status)
+
+        self.table = QTableWidget(len(candidates), 5)
         self.table.setHorizontalHeaderLabels(
-            ["Código", "Archivo", "Tipo", "Fecha y hora", "Dirección", "Latitud", "Longitud"]
+            ["Código", "Archivo", "Tipo", "Fecha y hora", "Dirección"]
         )
         self.table.setObjectName("importConfirmationTable")
         for row, candidate in enumerate(candidates):
@@ -80,18 +153,9 @@ class ImportConfirmationDialog(QDialog):
             self.table.setItem(row, 2, kind)
             self.table.setItem(row, 3, QTableWidgetItem(candidate.captured_at))
             self.table.setItem(row, 4, QTableWidgetItem(candidate.address))
-            self.table.setItem(
-                row,
-                5,
-                QTableWidgetItem("" if candidate.latitude is None else str(candidate.latitude)),
-            )
-            self.table.setItem(
-                row,
-                6,
-                QTableWidgetItem("" if candidate.longitude is None else str(candidate.longitude)),
-            )
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.resizeColumnsToContents()
+        self.table.itemChanged.connect(self._table_item_changed)
         layout.addWidget(self.table)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
@@ -103,16 +167,95 @@ class ImportConfirmationDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def _common_address(self) -> str:
+        values = {candidate.address.strip() for candidate in self.candidates}
+        return values.pop() if len(values) == 1 else ""
+
+    def _common_location_value(self, key: str) -> str:
+        values: set[str] = set()
+        for candidate in self.candidates:
+            location = candidate.metadata.get("location")
+            value = str(location.get(key) or "").strip() if isinstance(location, dict) else ""
+            if value:
+                values.add(value)
+        return values.pop() if len(values) == 1 else ""
+
+    def _apply_date_all(self) -> None:
+        value = self.bulk_datetime.dateTime().toString("yyyy-MM-dd HH:mm:ss")
+        self.table.blockSignals(True)
+        try:
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 3)
+                assert item is not None
+                item.setText(value)
+        finally:
+            self.table.blockSignals(False)
+        self.bulk_status.setText(
+            f"Fecha y hora aplicadas a los {self.table.rowCount()} elementos: {value}."
+        )
+
+    def _apply_address_all(self) -> None:
+        address = self.bulk_address.text().strip()
+        if not address:
+            self.table.blockSignals(True)
+            try:
+                for row in range(self.table.rowCount()):
+                    item = self.table.item(row, 4)
+                    assert item is not None
+                    item.setText("")
+            finally:
+                self.table.blockSignals(False)
+            self._resolved_rows.clear()
+            self._forced_clear_rows = set(range(self.table.rowCount()))
+            self.bulk_status.setText(
+                "Dirección eliminada de todo el lote; los elementos se guardarán sin coordenadas."
+            )
+            return
+
+        city = self.bulk_city.currentText().strip() or None
+        country = self.bulk_country.currentText().strip() or DEFAULT_COUNTRY
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            location = geocode_address(address, city=city, country=country)
+        except GeocodingError as error:
+            QMessageBox.warning(self, "No se encontró la dirección", str(error))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.bulk_address.setText(location.address)
+        if location.city:
+            self.bulk_city.setCurrentText(location.city)
+        if location.country in COUNTRY_OPTIONS:
+            self.bulk_country.setCurrentText(location.country)
+        self.table.blockSignals(True)
+        try:
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 4)
+                assert item is not None
+                item.setText(location.address)
+        finally:
+            self.table.blockSignals(False)
+        self._resolved_rows = {row: location for row in range(self.table.rowCount())}
+        self._forced_clear_rows.clear()
+        self.bulk_status.setText(
+            f"Dirección verificada y aplicada a {self.table.rowCount()} elementos · "
+            f"{location.latitude:.6f}, {location.longitude:.6f}."
+        )
+
+    def _table_item_changed(self, item: QTableWidgetItem) -> None:
+        if item.column() == 4:
+            self._resolved_rows.pop(item.row(), None)
+            self._forced_clear_rows.discard(item.row())
+
     def _validate(self) -> None:
+        prepared: list[tuple[str, str, float | None, float | None, str | None, str | None]] = []
+        city = self.bulk_city.currentText().strip() or None
+        country = self.bulk_country.currentText().strip() or DEFAULT_COUNTRY
         for row, candidate in enumerate(self.candidates):
             captured_item = self.table.item(row, 3)
             address_item = self.table.item(row, 4)
-            latitude_item = self.table.item(row, 5)
-            longitude_item = self.table.item(row, 6)
             assert captured_item is not None
             assert address_item is not None
-            assert latitude_item is not None
-            assert longitude_item is not None
             captured = captured_item.text().strip()
             address = address_item.text().strip()
             if not QDateTime.fromString(captured, "yyyy-MM-dd HH:mm:ss").isValid():
@@ -120,34 +263,62 @@ class ImportConfirmationDialog(QDialog):
                     self, "Fecha inválida", f"Revisa la fecha de {candidate.source.name}."
                 )
                 return
-            try:
-                lat_text = latitude_item.text().strip()
-                lon_text = longitude_item.text().strip()
-                latitude = float(lat_text) if lat_text else None
-                longitude = float(lon_text) if lon_text else None
-                if latitude is not None and not -90 <= latitude <= 90:
-                    raise ValueError
-                if longitude is not None and not -180 <= longitude <= 180:
-                    raise ValueError
-            except ValueError:
-                QMessageBox.warning(
-                    self,
-                    "Coordenadas inválidas",
-                    f"Revisa las coordenadas de {candidate.source.name}.",
-                )
-                return
-            if address and (address != candidate.address or latitude is None):
+            latitude, longitude = candidate.latitude, candidate.longitude
+            existing_location = candidate.metadata.get("location")
+            existing_city = (
+                str(existing_location.get("city") or "").strip() or None
+                if isinstance(existing_location, dict)
+                else None
+            )
+            existing_country = (
+                str(existing_location.get("country") or "").strip() or None
+                if isinstance(existing_location, dict)
+                else None
+            )
+            resolved_city: str | None = existing_city or city
+            resolved_country: str | None = existing_country or country
+            location = self._resolved_rows.get(row)
+            resolved_context_matches = bool(
+                location is not None
+                and (not city or location.city.casefold() == city.casefold())
+                and (not location.country or location.country.casefold() == country.casefold())
+            )
+            if location is not None and address == location.address and resolved_context_matches:
+                latitude, longitude = location.latitude, location.longitude
+                resolved_city = location.city or city
+                resolved_country = location.country or country
+            elif address and (
+                address != candidate.address
+                or latitude is None
+                or (existing_city and city and existing_city != city)
+                or (existing_country and existing_country != country)
+            ):
                 try:
-                    location = geocode_address(address)
+                    location = geocode_address(address, city=city, country=country)
                 except GeocodingError as error:
                     QMessageBox.warning(self, "No se encontró la dirección", str(error))
                     return
                 address = location.address
                 latitude = location.latitude
                 longitude = location.longitude
+                resolved_city = location.city or city
+                resolved_country = location.country or country
                 address_item.setText(address)
-                latitude_item.setText(f"{latitude:.7f}")
-                longitude_item.setText(f"{longitude:.7f}")
+            elif not address and (candidate.address or row in self._forced_clear_rows):
+                latitude = longitude = None
+                resolved_city = resolved_country = None
+            prepared.append(
+                (captured, address, latitude, longitude, resolved_city, resolved_country)
+            )
+
+        for candidate, (
+            captured,
+            address,
+            latitude,
+            longitude,
+            resolved_city,
+            resolved_country,
+        ) in zip(self.candidates, prepared, strict=True):
             if candidate.captured_at != captured:
                 candidate.photo_code = generate_photo_code(captured)
             candidate.captured_at = captured
@@ -156,6 +327,13 @@ class ImportConfirmationDialog(QDialog):
             candidate.address = address
             candidate.metadata["datetime"] = captured
             candidate.metadata["address"] = address or None
+            if address:
+                candidate.metadata["location"] = {
+                    "city": resolved_city,
+                    "country": resolved_country,
+                }
+            else:
+                candidate.metadata.pop("location", None)
             gps = candidate.metadata.setdefault("gps", {})
             gps.update(
                 {

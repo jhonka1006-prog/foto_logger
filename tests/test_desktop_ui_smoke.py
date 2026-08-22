@@ -190,15 +190,18 @@ def test_confirmation_keeps_code_and_metadata_in_sync_and_success_leaves_queue(t
         source=source,
         media_type="image",
         captured_at="2026-08-21 09:15:00",
-        latitude=None,
-        longitude=None,
+        latitude=41.4033889,
+        longitude=2.1740278,
         metadata={"gps": {}},
         photo_code="FL-20260821-ABC123",
     )
     dialog = ImportConfirmationDialog([candidate])
+    assert dialog.table.columnCount() == 5
+    assert [
+        dialog.table.horizontalHeaderItem(column).text()
+        for column in range(dialog.table.columnCount())
+    ] == ["Código", "Archivo", "Tipo", "Fecha y hora", "Dirección"]
     dialog.table.item(0, 3).setText("2026-08-22 10:30:00")
-    dialog.table.item(0, 5).setText("41.4033889")
-    dialog.table.item(0, 6).setText("2.1740278")
 
     dialog._validate()
 
@@ -213,6 +216,120 @@ def test_confirmation_keeps_code_and_metadata_in_sync_and_success_leaves_queue(t
     assert page.table.rowCount() == 0
     assert not page.continue_button.isEnabled()
     assert page.cancel_button.isEnabled()
+
+
+def test_confirmation_applies_same_date_to_entire_batch(tmp_path):
+    _application()
+    candidates = []
+    for index in range(3):
+        source = tmp_path / f"batch-{index}.jpg"
+        source.write_bytes(b"preview not required")
+        candidates.append(
+            ImportCandidate(
+                source=source,
+                media_type="image",
+                captured_at=f"2026-08-{20 + index} 09:15:00",
+                latitude=None,
+                longitude=None,
+                metadata={"gps": {}},
+                photo_code=f"FL-202608{20 + index:02d}-ABC12{index}",
+            )
+        )
+    dialog = ImportConfirmationDialog(candidates)
+    chosen = QDateTime.fromString("2026-09-03 18:42:09", "yyyy-MM-dd HH:mm:ss")
+    dialog.bulk_datetime.setDateTime(chosen)
+
+    dialog._apply_date_all()
+
+    assert [dialog.table.item(row, 3).text() for row in range(3)] == ["2026-09-03 18:42:09"] * 3
+    dialog._validate()
+    assert {candidate.captured_at for candidate in candidates} == {"2026-09-03 18:42:09"}
+    assert all(candidate.photo_code.startswith("FL-20260903-") for candidate in candidates)
+    assert len({candidate.photo_code for candidate in candidates}) == 3
+
+
+def test_confirmation_verifies_and_applies_address_to_entire_batch(monkeypatch, tmp_path):
+    from app.location_service import GeocodedAddress
+
+    _application()
+    candidates = []
+    for index in range(2):
+        source = tmp_path / f"location-{index}.jpg"
+        source.write_bytes(b"preview not required")
+        candidates.append(
+            ImportCandidate(
+                source=source,
+                media_type="image",
+                captured_at="2026-08-22 09:15:00",
+                latitude=None,
+                longitude=None,
+                metadata={"gps": {}},
+                photo_code=f"FL-20260822-ABC12{index}",
+            )
+        )
+    dialog = ImportConfirmationDialog(candidates)
+    dialog.bulk_address.setText("Plaza Botero")
+    dialog.bulk_city.setCurrentText("Medellín")
+    calls = []
+    monkeypatch.setattr(
+        "app.desktop.dialogs.geocode_address",
+        lambda address, **context: (
+            calls.append((address, context))
+            or GeocodedAddress(
+                6.2518468,
+                -75.5686386,
+                "Plaza Botero, Medellín, Antioquia, Colombia",
+                "Medellín",
+                "Colombia",
+                "co",
+            )
+        ),
+    )
+
+    dialog._apply_address_all()
+
+    canonical = "Plaza Botero, Medellín, Antioquia, Colombia"
+    assert [dialog.table.item(row, 4).text() for row in range(2)] == [canonical, canonical]
+    dialog._validate()
+    assert calls == [("Plaza Botero", {"city": "Medellín", "country": "Colombia"})]
+    assert {candidate.address for candidate in candidates} == {canonical}
+    assert all(candidate.latitude == pytest.approx(6.2518468) for candidate in candidates)
+    assert all(candidate.longitude == pytest.approx(-75.5686386) for candidate in candidates)
+    assert all(
+        candidate.metadata["location"] == {"city": "Medellín", "country": "Colombia"}
+        for candidate in candidates
+    )
+
+
+def test_confirmation_can_clear_address_and_hidden_coordinates_for_all(tmp_path):
+    _application()
+    source = tmp_path / "located.jpg"
+    source.write_bytes(b"preview not required")
+    candidate = ImportCandidate(
+        source=source,
+        media_type="image",
+        captured_at="2026-08-22 09:15:00",
+        latitude=6.2518468,
+        longitude=-75.5686386,
+        address="Plaza Botero, Medellín, Colombia",
+        metadata={
+            "gps": {"lat": 6.2518468, "lon": -75.5686386},
+            "address": "Plaza Botero, Medellín, Colombia",
+            "location": {"city": "Medellín", "country": "Colombia"},
+        },
+        photo_code="FL-20260822-ABC123",
+    )
+    dialog = ImportConfirmationDialog([candidate])
+    dialog.bulk_address.clear()
+
+    dialog._apply_address_all()
+    dialog._validate()
+
+    assert candidate.address == ""
+    assert candidate.latitude is None
+    assert candidate.longitude is None
+    assert candidate.metadata["gps"]["dms"] is None
+    assert "location" not in candidate.metadata
 
 
 def test_gallery_preview_shows_full_portrait_with_transparent_labels(tmp_path):
