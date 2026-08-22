@@ -1,3 +1,5 @@
+from PySide6.QtCore import QRect
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
@@ -6,12 +8,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QListView,
     QPushButton,
+    QStyleOptionViewItem,
     QTabWidget,
     QWidget,
 )
 
 from app.desktop.application import apply_theme
 from app.desktop.dialogs import ImportConfirmationDialog, SettingsDialog
+from app.desktop.gallery_delegate import GalleryDelegate
+from app.desktop.gallery_model import GalleryModel
 from app.desktop.main_window import MainWindow
 from app.desktop.upload_page import UploadPage
 from app.media_service import ImportCandidate, ImportResult, MediaService
@@ -178,3 +183,32 @@ def test_confirmation_keeps_code_and_metadata_in_sync_and_success_leaves_queue(t
     assert page.table.rowCount() == 0
     assert not page.continue_button.isEnabled()
     assert page.cancel_button.isEnabled()
+
+
+def test_gallery_preview_keeps_image_bright_outside_local_metadata_chips(tmp_path):
+    _application()
+    portrait = QImage(300, 600, QImage.Format.Format_RGB32)
+    portrait.fill(QColor("#00ff00"))
+    painter = QPainter(portrait)
+    painter.fillRect(QRect(0, 0, 300, 100), QColor("#ff0000"))
+    painter.fillRect(QRect(0, 500, 300, 100), QColor("#0000ff"))
+    painter.end()
+    source = tmp_path / "portrait.png"
+    assert portrait.save(str(source))
+
+    model = GalleryModel([{"thumbnail_path": str(source)}])
+    delegate = GalleryDelegate(card_width=300)
+    rendered = QImage(330, 250, QImage.Format.Format_RGB32)
+    rendered.fill(QColor("#faf5ed"))
+    painter = QPainter(rendered)
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 330, 250)
+    delegate.paint(painter, option, model.index(0))
+    painter.end()
+
+    # The middle of the crop is green. It must retain the source luminance;
+    # the previous full-width gradient made this area visibly dark.
+    center = rendered.pixelColor(157, 120)
+    assert center.green() > 220 and center.red() < 30 and center.blue() < 30
+    lower_center = rendered.pixelColor(157, 205)
+    assert lower_center.green() > 220 and lower_center.red() < 30

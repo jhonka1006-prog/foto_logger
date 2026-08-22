@@ -7,7 +7,7 @@ from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
-    QLinearGradient,
+    QFontMetrics,
     QPainter,
     QPainterPath,
     QPen,
@@ -71,48 +71,44 @@ class GalleryDelegate(QStyledItemDelegate):
         source = record.get("thumbnail_path") or record.get("processed_path")
         pixmap = self._pixmap(source, frame.size())
         if not pixmap.isNull():
-            left = max(0, (pixmap.width() - frame.width()) // 2)
-            top = max(0, (pixmap.height() - frame.height()) // 2)
-            source_rect = QRect(left, top, frame.width(), frame.height())
-            painter.drawPixmap(frame, pixmap, source_rect)
+            target = QRect(
+                frame.center().x() - pixmap.width() // 2,
+                frame.center().y() - pixmap.height() // 2,
+                pixmap.width(),
+                pixmap.height(),
+            )
+            painter.drawPixmap(target, pixmap, pixmap.rect())
 
-        gradient = QLinearGradient(frame.left(), frame.center().y(), frame.left(), frame.bottom())
-        gradient.setColorAt(0, QColor(0, 0, 0, 0))
-        gradient.setColorAt(1, QColor(0, 0, 0, 150))
-        painter.fillRect(frame, gradient)
-
-        painter.setFont(QFont("Menlo", 9))
-        painter.setPen(QColor(255, 235, 210, 240))
+        # Do not tint the whole preview. Metadata gets compact local chips so
+        # the actual colors and details remain visible.
         created = str(record.get("created_at") or "")[:16]
-        painter.drawText(
-            frame.adjusted(11, 0, -11, -10),
-            Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-            created,
-        )
-
         latitude, longitude = record.get("latitude"), record.get("longitude")
+        coordinates = None
         if latitude is not None and longitude is not None:
-            painter.setPen(QColor(241, 165, 113))
             coordinates = decimal_to_dms(latitude, longitude)
-            painter.drawText(
-                frame.adjusted(11, 0, -11, -10),
-                Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight,
+        if created:
+            self._corner_chip(
+                painter,
+                frame,
+                created,
+                corner="bottom-left",
+                accent=False,
+                level=1 if coordinates else 0,
+            )
+        if coordinates:
+            self._corner_chip(
+                painter,
+                frame,
                 coordinates,
+                corner="bottom-right",
+                accent=True,
             )
 
         photo_code = str(record.get("photo_code") or "")
         if photo_code:
-            self._badge(
-                painter,
-                frame.adjusted(10, 10, -self.card_width + 142, -frame.height() + 36),
-                photo_code,
-            )
+            self._corner_chip(painter, frame, photo_code, corner="top-left", accent=False)
         if record.get("media_type") == "video":
-            self._badge(
-                painter,
-                frame.adjusted(self.card_width - 80, 10, -10, -frame.height() + 36),
-                "▶ VIDEO",
-            )
+            self._corner_chip(painter, frame, "▶ VIDEO", corner="top-right", accent=False)
         if record.get("favorite"):
             painter.setFont(QFont("Helvetica Neue", 14))
             painter.setPen(QColor(255, 235, 210))
@@ -143,10 +139,43 @@ class GalleryDelegate(QStyledItemDelegate):
         return self._pixmaps[key]
 
     @staticmethod
-    def _badge(painter: QPainter, rect: QRect, text: str) -> None:
+    def _corner_chip(
+        painter: QPainter,
+        frame: QRect,
+        text: str,
+        *,
+        corner: str,
+        accent: bool,
+        level: int = 0,
+    ) -> None:
+        font = QFont("Menlo", 9, QFont.Weight.DemiBold)
+        metrics = QFontMetrics(font)
+        horizontal_padding = 9
+        height = max(24, metrics.height() + 8)
+        maximum_width = max(40, frame.width() - 20)
+        width = min(maximum_width, metrics.horizontalAdvance(text) + horizontal_padding * 2)
+        available_text_width = max(10, width - horizontal_padding * 2)
+        visible_text = metrics.elidedText(
+            text,
+            Qt.TextElideMode.ElideRight,
+            available_text_width,
+        )
+        margin = 10
+        row_offset = level * (height + 5)
+        if corner == "top-left":
+            x, y = frame.left() + margin, frame.top() + margin
+        elif corner == "top-right":
+            x, y = frame.right() - margin - width + 1, frame.top() + margin
+        elif corner == "bottom-left":
+            x = frame.left() + margin
+            y = frame.bottom() - margin - height - row_offset + 1
+        else:
+            x = frame.right() - margin - width + 1
+            y = frame.bottom() - margin - height - row_offset + 1
+        rect = QRect(x, y, width, height)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 14, 8, 190))
+        painter.setBrush(QColor(20, 14, 8, 178))
         painter.drawRoundedRect(rect, 12, 12)
-        painter.setFont(QFont("Menlo", 8))
-        painter.setPen(QColor(255, 235, 210))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        painter.setFont(font)
+        painter.setPen(QColor(255, 190, 135) if accent else QColor(255, 255, 255))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, visible_text)

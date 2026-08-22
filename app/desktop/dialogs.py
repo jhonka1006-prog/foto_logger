@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QDateTime, Qt, QThreadPool, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QDesktopServices, QPixmap, QResizeEvent
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -153,6 +153,7 @@ class PreviewDialog(QDialog):
         super().__init__(parent)
         self.records = records
         self.current = current
+        self._image_source = QPixmap()
         self.setWindowTitle("Vista previa")
         self.resize(1050, 720)
         outer = QVBoxLayout(self)
@@ -210,14 +211,8 @@ class PreviewDialog(QDialog):
             self.player.stop()
             self.video.hide()
             self.image.show()
-            pixmap = QPixmap(record["processed_path"])
-            self.image.setPixmap(
-                pixmap.scaled(
-                    self.image.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
+            self._image_source = QPixmap(record["processed_path"])
+            self._fit_image()
         raw_metadata = record.get("metadata_json")
         try:
             metadata = json.loads(raw_metadata) if raw_metadata else {}
@@ -239,6 +234,27 @@ class PreviewDialog(QDialog):
             json.dumps(metadata, ensure_ascii=False, indent=2),
         ]
         self.metadata.setPlainText("\n".join(lines))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self.image.isVisible() and not self._image_source.isNull():
+            self._fit_image()
+
+    def _fit_image(self) -> None:
+        if self._image_source.isNull():
+            self.image.clear()
+            self.image.setText("No se pudo cargar la previsualización.")
+            return
+        available = self.image.contentsRect().size()
+        if available.width() <= 0 or available.height() <= 0:
+            return
+        self.image.setPixmap(
+            self._image_source.scaled(
+                available,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
     def _step(self, delta: int) -> None:
         self.current = (self.current + delta) % len(self.records)
