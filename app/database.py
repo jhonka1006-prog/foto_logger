@@ -1,109 +1,261 @@
+"""SQLite repository with explicit, non-destructive schema migrations."""
+
+from __future__ import annotations
+
+import shutil
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 _DEFAULT_DB = Path(__file__).parent.parent / "data" / "database.db"
+SCHEMA_VERSION = 3
 
 
-def get_connection(db_path=None):
-    path = db_path or str(_DEFAULT_DB)
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    return conn
+def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
+    path = Path(db_path or _DEFAULT_DB)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(path), timeout=15)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=5000")
+    return connection
 
 
-def init_db(db_path=None):
-    conn = get_connection(db_path)
+@contextmanager
+def transaction(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    connection = get_connection(db_path)
     try:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS images (
-                id             INTEGER PRIMARY KEY AUTOINCREMENT,
-                filename       TEXT NOT NULL,
-                original_path  TEXT NOT NULL,
-                processed_path TEXT NOT NULL,
-                created_at     TEXT NOT NULL,
-                processed_at   TEXT NOT NULL
-            )
-        """)
-        conn.commit()
-        # Migraciones soft: cada ALTER TABLE falla silenciosamente si la
-        # columna ya existe. Mantiene compatibilidad con DBs antiguas.
-        for col_def in (
-            "latitude REAL",
-            "longitude REAL",
-            "media_type TEXT NOT NULL DEFAULT 'image'",
-            "thumbnail_path TEXT",
-        ):
-            try:
-                conn.execute(f"ALTER TABLE images ADD COLUMN {col_def}")
-                conn.commit()
-            except Exception:
-                pass  # column already exists
+        connection.execute("BEGIN IMMEDIATE")
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
     finally:
-        conn.close()
+        connection.close()
 
 
-def insert_image(filename, original_path, processed_path,
-                 created_at, processed_at,
-                 latitude=None, longitude=None,
-                 media_type="image", thumbnail_path=None,
-                 db_path=None):
-    """Inserta un registro. `media_type` ∈ {'image','video'}.
+def _columns(connection: sqlite3.Connection) -> set[str]:
+    return {row[1] for row in connection.execute("PRAGMA table_info(images)")}
 
-    `thumbnail_path` se usa para videos (poster JPG). Para imágenes queda NULL.
-    """
-    conn = get_connection(db_path)
+
+def _backup_before_migration(path: Path, version: int) -> Path | None:
+    if not path.exists() or path.stat().st_size == 0:
+        return None
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup = path.with_name(f"{path.name}.v{version}-{timestamp}.bak")
+    shutil.copy2(path, backup)
+    return backup
+
+
+def init_db(db_path: str | Path | None = None) -> None:
+    path = Path(db_path or _DEFAULT_DB)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existed = path.exists() and path.stat().st_size > 0
+    connection = get_connection(path)
     try:
-        conn.execute(
+        current = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        table_exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='images'"
+        ).fetchone()
+        if existed and table_exists and current < SCHEMA_VERSION:
+            connection.close()
+            _backup_before_migration(path, current)
+            connection = get_connection(path)
+
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS images (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                original_path TEXT NOT NULL,
+                processed_path TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                processed_at TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                media_type TEXT NOT NULL DEFAULT 'image',
+                thumbnail_path TEXT,
+                original_name TEXT,
+                sha256_original TEXT,
+                altitude REAL,
+                camera TEXT,
+                lens TEXT,
+                metadata_json TEXT,
+                imported_at TEXT,
+                favorite INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        additions = {
+            "latitude": "REAL",
+            "longitude": "REAL",
+            "media_type": "TEXT NOT NULL DEFAULT 'image'",
+            "thumbnail_path": "TEXT",
+            "original_name": "TEXT",
+            "sha256_original": "TEXT",
+            "altitude": "REAL",
+            "camera": "TEXT",
+            "lens": "TEXT",
+            "metadata_json": "TEXT",
+            "imported_at": "TEXT",
+            "favorite": "INTEGER NOT NULL DEFAULT 0",
+        }
+        present = _columns(connection)
+        for name, definition in additions.items():
+            if name not in present:
+                connection.execute(f"ALTER TABLE images ADD COLUMN {name} {definition}")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_images_filename ON images(filename)")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_images_created_at ON images(created_at DESC)"
+        )
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_images_media_type ON images(media_type)")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_images_sha256 ON images(sha256_original)"
+        )
+        connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        connection.commit()
+        connection.execute("PRAGMA journal_mode=WAL").fetchone()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def insert_image(
+    filename: str,
+    original_path: str,
+    processed_path: str,
+    created_at: str,
+    processed_at: str,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    media_type: str = "image",
+    thumbnail_path: str | None = None,
+    db_path: str | Path | None = None,
+    *,
+    original_name: str | None = None,
+    sha256_original: str | None = None,
+    altitude: float | None = None,
+    camera: str | None = None,
+    lens: str | None = None,
+    metadata_json: str | None = None,
+    imported_at: str | None = None,
+) -> int:
+    with transaction(db_path) as connection:
+        cursor = connection.execute(
             """INSERT INTO images
                (filename, original_path, processed_path, created_at, processed_at,
-                latitude, longitude, media_type, thumbnail_path)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (filename, original_path, processed_path, created_at, processed_at,
-             latitude, longitude, media_type, thumbnail_path)
+                latitude, longitude, media_type, thumbnail_path, original_name,
+                sha256_original, altitude, camera, lens, metadata_json, imported_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                filename,
+                original_path,
+                processed_path,
+                created_at,
+                processed_at,
+                latitude,
+                longitude,
+                media_type,
+                thumbnail_path,
+                original_name,
+                sha256_original,
+                altitude,
+                camera,
+                lens,
+                metadata_json,
+                imported_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            ),
         )
-        conn.commit()
-    finally:
-        conn.close()
+        if cursor.lastrowid is None:
+            raise sqlite3.DatabaseError("SQLite no devolvió el ID del registro")
+        return int(cursor.lastrowid)
 
 
-def get_all_images(db_path=None):
-    conn = get_connection(db_path)
+def _rows(query: str, params: tuple[Any, ...], db_path: str | Path | None) -> list[dict[str, Any]]:
+    connection = get_connection(db_path)
     try:
-        rows = conn.execute(
-            "SELECT * FROM images ORDER BY created_at DESC"
-        ).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(row) for row in connection.execute(query, params).fetchall()]
     finally:
-        conn.close()
+        connection.close()
 
 
-def get_images_by_month(year_month, db_path=None):
-    conn = get_connection(db_path)
+def get_all_images(db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    return _rows("SELECT * FROM images ORDER BY created_at DESC, id DESC", (), db_path)
+
+
+def query_images(
+    *,
+    db_path: str | Path | None = None,
+    media_type: str | None = None,
+    created_prefix: str | None = None,
+    search: str | None = None,
+    favorites: bool = False,
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if media_type:
+        clauses.append("media_type = ?")
+        params.append(media_type)
+    if created_prefix:
+        clauses.append("created_at LIKE ?")
+        params.append(f"{created_prefix}%")
+    if search:
+        clauses.append("(filename LIKE ? OR original_name LIKE ? OR camera LIKE ? OR lens LIKE ?)")
+        params.extend([f"%{search}%"] * 4)
+    if favorites:
+        clauses.append("favorite = 1")
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return _rows(
+        f"SELECT * FROM images{where} ORDER BY created_at DESC, id DESC",
+        tuple(params),
+        db_path,
+    )
+
+
+def get_images_by_month(year_month: str, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    return query_images(db_path=db_path, created_prefix=year_month)
+
+
+def delete_image(filename: str, db_path: str | Path | None = None) -> None:
+    with transaction(db_path) as connection:
+        connection.execute("DELETE FROM images WHERE filename = ?", (filename,))
+
+
+def delete_image_by_id(record_id: int, db_path: str | Path | None = None) -> None:
+    with transaction(db_path) as connection:
+        connection.execute("DELETE FROM images WHERE id = ?", (record_id,))
+
+
+def get_image_by_filename(
+    filename: str, db_path: str | Path | None = None
+) -> dict[str, Any] | None:
+    rows = _rows("SELECT * FROM images WHERE filename = ?", (filename,), db_path)
+    return rows[0] if rows else None
+
+
+def get_image_by_id(record_id: int, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    rows = _rows("SELECT * FROM images WHERE id = ?", (record_id,), db_path)
+    return rows[0] if rows else None
+
+
+def set_favorite(record_id: int, favorite: bool, db_path: str | Path | None = None) -> None:
+    with transaction(db_path) as connection:
+        connection.execute(
+            "UPDATE images SET favorite = ? WHERE id = ?", (int(favorite), record_id)
+        )
+
+
+def integrity_check(db_path: str | Path | None = None) -> bool:
+    connection = get_connection(db_path)
     try:
-        rows = conn.execute(
-            "SELECT * FROM images WHERE created_at LIKE ? ORDER BY created_at DESC",
-            (f"{year_month}%",)
-        ).fetchall()
-        return [dict(r) for r in rows]
+        row = connection.execute("PRAGMA integrity_check").fetchone()
+        return bool(row and row[0] == "ok")
     finally:
-        conn.close()
-
-
-def delete_image(filename, db_path=None):
-    conn = get_connection(db_path)
-    try:
-        conn.execute("DELETE FROM images WHERE filename = ?", (filename,))
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def get_image_by_filename(filename, db_path=None):
-    conn = get_connection(db_path)
-    try:
-        row = conn.execute(
-            "SELECT * FROM images WHERE filename = ?", (filename,)
-        ).fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
+        connection.close()

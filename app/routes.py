@@ -1,21 +1,44 @@
 import io
-import re
-import uuid
 import logging
+import re
+import tempfile
+import uuid
 from datetime import datetime
 from pathlib import Path
 
-from flask import (Blueprint, current_app, flash, jsonify, redirect,
-                   render_template, request, send_file, send_from_directory,
-                   session, url_for)
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    session,
+    url_for,
+)
 from PIL import Image, ImageOps
 
-from app.database import (delete_image, get_all_images, get_image_by_filename,
-                          get_images_by_month, insert_image)
+from app.database import (
+    delete_image,
+    get_all_images,
+    get_image_by_filename,
+    get_images_by_month,
+    insert_image,
+)
 from app.exporter import export_month
-from app.image_processor import add_timestamp, decimal_to_dms
-from app.video_processor import (VIDEO_EXTS, extract_video_metadata,
-                                 generate_thumbnail, is_video, process_video)
+from app.image_processor import add_timestamp
+from app.metadata import extract_image_metadata, image_datetime, image_gps, open_exif
+from app.pdf_service import PDF_LAYOUTS, generate_pdf
+from app.video_processor import (
+    VIDEO_EXTS,
+    extract_video_metadata,
+    generate_thumbnail,
+    is_video,
+    process_video,
+)
 
 bp = Blueprint("main", __name__)
 logger = logging.getLogger(__name__)
@@ -34,143 +57,20 @@ def _is_image_filename(filename):
 
 
 def _open_exif(path):
-    """Devuelve (exif_top, exif_subifd, gps_ifd) usando Pillow.
-    El subIFD ExifIFD (0x8769) contiene tags como DateTimeOriginal en muchas
-    cámaras (iPhone, Canon, etc.). El GPS está en 0x8825.
-    """
-    img = Image.open(path)
-    exif = img.getexif()
-    try:
-        sub = exif.get_ifd(0x8769) or {}
-    except Exception:
-        sub = {}
-    try:
-        gps = exif.get_ifd(0x8825) or {}
-    except Exception:
-        gps = {}
-    return exif, sub, gps
+    return open_exif(path)
 
 
 def _parse_datetime_exif(path):
-    """Lee la fecha/hora original. Busca primero en ExifIFD (subIFD), luego en
-    el top-level. Retorna 'YYYY-MM-DD HH:MM:SS' o None."""
-    try:
-        exif, sub, _ = _open_exif(path)
-    except Exception:
-        return None
-    candidates = (
-        sub.get(36867),   # DateTimeOriginal (subIFD)
-        sub.get(36868),   # DateTimeDigitized (subIFD)
-        exif.get(36867),
-        exif.get(36868),
-        exif.get(306),    # DateTime (top-level)
-    )
-    for val in candidates:
-        if not val:
-            continue
-        try:
-            dt = datetime.strptime(str(val).strip(), "%Y:%m:%d %H:%M:%S")
-            return dt.strftime("%Y-%m-%d %H:%M:%S")
-        except ValueError:
-            continue
-    return None
+    return image_datetime(path)
 
 
 def _parse_gps_exif(path):
-    try:
-        _, _, gps_ifd = _open_exif(path)
-    except Exception:
-        return None, None
-    if not gps_ifd:
-        return None, None
-    lat_dms = gps_ifd.get(2)
-    lat_ref = gps_ifd.get(1)
-    lon_dms = gps_ifd.get(4)
-    lon_ref = gps_ifd.get(3)
-    if not all([lat_dms, lat_ref, lon_dms, lon_ref]):
-        return None, None
-
-    def dms_to_dec(dms, ref):
-        d, m, s = [float(x) for x in dms]
-        dec = d + m / 60 + s / 3600
-        if str(ref).upper() in ("S", "W"):
-            dec = -dec
-        return round(dec, 6)
-
-    try:
-        return dms_to_dec(lat_dms, lat_ref), dms_to_dec(lon_dms, lon_ref)
-    except (TypeError, ValueError):
-        return None, None
+    latitude, longitude, _altitude = image_gps(path)
+    return latitude, longitude
 
 
 def _extract_metadata(path):
-    """Extrae un resumen útil de metadatos EXIF para mostrar al usuario.
-    Retorna dict con claves: camera, lens, datetime, gps, settings, size."""
-    try:
-        img = Image.open(path)
-        exif, sub, gps = _open_exif(path)
-    except Exception as exc:
-        return {"error": f"No se pudo leer el archivo: {exc}"}
-
-    def _fmt_frac(v):
-        try:
-            f = float(v)
-        except (TypeError, ValueError):
-            return None
-        if f == 0:
-            return "0"
-        if f >= 1:
-            return f"{f:.1f}".rstrip("0").rstrip(".")
-        return f"1/{round(1 / f)}"
-
-    make = exif.get(271)
-    model = exif.get(272)
-    camera = " ".join(p for p in (make, model) if p) or None
-
-    lens = sub.get(42036) or exif.get(42036)
-    fnum = sub.get(33437)
-    exposure = sub.get(33434)
-    iso = sub.get(34855)
-    focal = sub.get(37386)
-    focal_35 = sub.get(41989)
-
-    settings = []
-    if fnum:
-        try: settings.append(f"f/{float(fnum):g}")
-        except Exception: pass
-    if exposure:
-        s = _fmt_frac(exposure)
-        if s: settings.append(f"{s}s")
-    if iso:
-        settings.append(f"ISO {iso}")
-    if focal:
-        try: settings.append(f"{float(focal):.1f}mm")
-        except Exception: pass
-    if focal_35 and focal_35 != focal:
-        try: settings.append(f"({float(focal_35):.0f}mm eq.)")
-        except Exception: pass
-
-    lat, lon = _parse_gps_exif(path)
-    altitude = gps.get(6)
-    try:
-        altitude = float(altitude) if altitude is not None else None
-    except (TypeError, ValueError):
-        altitude = None
-
-    return {
-        "size": list(img.size),
-        "format": img.format,
-        "camera": camera,
-        "lens": lens,
-        "datetime": _parse_datetime_exif(path),
-        "settings": " · ".join(settings) if settings else None,
-        "gps": {
-            "lat": lat,
-            "lon": lon,
-            "altitude_m": round(altitude, 1) if altitude is not None else None,
-            "dms": decimal_to_dms(lat, lon) if lat is not None and lon is not None else None,
-        },
-    }
+    return extract_image_metadata(path)
 
 
 def _parse_coord_string(text):
@@ -181,7 +81,7 @@ def _parse_coord_string(text):
     t = text.strip()
 
     # Intento decimal: "40.4168, -3.7038"
-    m = re.match(r'^(-?\d+\.?\d*)\s*[,\s]\s*(-?\d+\.?\d*)$', t)
+    m = re.match(r"^(-?\d+\.?\d*)\s*[,\s]\s*(-?\d+\.?\d*)$", t)
     if m:
         try:
             return round(float(m.group(1)), 6), round(float(m.group(2)), 6)
@@ -190,20 +90,28 @@ def _parse_coord_string(text):
 
     # Intento DMS
     normalized = t.upper()
-    for old, new in [('°', ' '), ('º', ' '), ("'", ' '), ('′', ' '),
-                     ('"', ' '), ('″', ' '), (',', ' '), (';', ' ')]:
+    for old, new in [
+        ("°", " "),
+        ("º", " "),
+        ("'", " "),
+        ("′", " "),
+        ('"', " "),
+        ("″", " "),
+        (",", " "),
+        (";", " "),
+    ]:
         normalized = normalized.replace(old, new)
-    normalized = re.sub(r'\bO\b', 'W', normalized)   # Oeste → West
-    normalized = re.sub(r'\s+', ' ', normalized).strip()
-    normalized = re.sub(r' 0$', ' W', normalized)    # dígito 0 final = Oeste
+    normalized = re.sub(r"\bO\b", "W", normalized)  # Oeste → West
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    normalized = re.sub(r" 0$", " W", normalized)  # dígito 0 final = Oeste
 
-    tokens = re.findall(r'\d+\.?\d*|[NSEW]', normalized)
-    dirs = [i for i, tk in enumerate(tokens) if tk in 'NSEW']
+    tokens = re.findall(r"\d+\.?\d*|[NSEW]", normalized)
+    dirs = [i for i, tk in enumerate(tokens) if tk in "NSEW"]
 
     if len(dirs) >= 2:
         d1, d2 = dirs[0], dirs[1]
-        lat_tk = tokens[:d1 + 1]
-        lon_tk = tokens[d1 + 1:d2 + 1]
+        lat_tk = tokens[: d1 + 1]
+        lon_tk = tokens[d1 + 1 : d2 + 1]
 
         def dms_to_dec(tks):
             try:
@@ -212,7 +120,7 @@ def _parse_coord_string(text):
                 s_ = float(tks[2]) if len(tks) > 3 else (float(tks[1]) if len(tks) == 3 else 0)
                 ref = tks[-1]
                 dec = d + m_ / 60 + s_ / 3600
-                return round(-dec if ref in ('S', 'W') else dec, 6)
+                return round(-dec if ref in ("S", "W") else dec, 6)
             except (ValueError, IndexError):
                 return None
 
@@ -226,9 +134,13 @@ def _parse_coord_string(text):
 
 def _geocode_address(address):
     """Geocodifica una dirección con Nominatim. Retorna (lat, lon, display_name) o (None,None,'')."""
-    import json, urllib.request, urllib.parse
-    params = urllib.parse.urlencode({"q": address, "format": "json", "limit": 1,
-                                     "accept-language": "es"})
+    import json
+    import urllib.parse
+    import urllib.request
+
+    params = urllib.parse.urlencode(
+        {"q": address, "format": "json", "limit": 1, "accept-language": "es"}
+    )
     url = f"https://nominatim.openstreetmap.org/search?{params}"
     req = urllib.request.Request(url, headers={"User-Agent": "foto_logger/0.2 personal-app"})
     try:
@@ -260,7 +172,9 @@ def upload():
         return redirect(url_for("main.upload"))
 
     if not valid_files:
-        flash("Formato no permitido. Imágenes: JPG, PNG, WEBP, HEIC, TIFF, BMP. Videos: MP4, MOV, M4V, WEBM.")
+        flash(
+            "Formato no permitido. Imágenes: JPG, PNG, WEBP, HEIC, TIFF, BMP. Videos: MP4, MOV, M4V, WEBM."
+        )
         return redirect(url_for("main.upload"))
 
     if invalid_files:
@@ -292,15 +206,17 @@ def upload():
             ts = _parse_datetime_exif(str(orig_path)) or now_ts
             lat, lon = _parse_gps_exif(str(orig_path))
 
-        pending.append({
-            "filename": name,
-            "original_name": file.filename,
-            "media_type": media_type,
-            "ts": ts,
-            "lat": lat,
-            "lon": lon,
-            "gps_detected": lat is not None,
-        })
+        pending.append(
+            {
+                "filename": name,
+                "original_name": file.filename,
+                "media_type": media_type,
+                "ts": ts,
+                "lat": lat,
+                "lon": lon,
+                "gps_detected": lat is not None,
+            }
+        )
 
     if not pending:
         flash("No se pudo guardar ningún archivo.")
@@ -461,8 +377,6 @@ def metadata(filename):
 @bp.route("/delete/<filename>", methods=["POST"])
 def delete(filename):
     db_path = current_app.config["DB_PATH"]
-    orig_dir = Path(current_app.config["ORIGINAL_DIR"])
-    proc_dir = Path(current_app.config["PROCESSED_DIR"])
 
     img = get_image_by_filename(filename, db_path=db_path)
     if img:
@@ -479,32 +393,15 @@ def _trigger_backup():
     No bloquea la respuesta — corre en un hilo daemon. Errores silenciados."""
     try:
         from app.backup import backup_data_async
+
         backup_data_async(
             db_path=current_app.config["DB_PATH"],
             processed_dir=current_app.config["PROCESSED_DIR"],
             backup_dir=current_app.config["BACKUP_DIR"],
             keep=current_app.config.get("BACKUP_KEEP", 7),
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("No se pudo disparar backup: %s", exc)
-
-
-# PDF: layouts disponibles según fotos por página.
-# Cada entrada define (COLS, ROWS). El usuario elige desde un select en la UI.
-# Densidades pensadas para hoja carta a 200 DPI: ≤9 dejan fotos generosas,
-# 12–30 entran en modo "contact sheet" para ver muchas de un vistazo.
-PDF_LAYOUTS = {
-    1:  (1, 1),
-    2:  (1, 2),
-    4:  (2, 2),
-    6:  (2, 3),    # default histórico
-    9:  (3, 3),
-    12: (3, 4),
-    16: (4, 4),
-    20: (4, 5),
-    25: (5, 5),
-    30: (5, 6),
-}
 
 
 @bp.route("/pdf/<year_month>")
@@ -518,9 +415,9 @@ def pdf_export(year_month):
     except (TypeError, ValueError):
         per_page = 6
     if per_page not in PDF_LAYOUTS:
-        return jsonify({
-            "error": f"per_page inválido: {per_page}. Opciones: {sorted(PDF_LAYOUTS)}."
-        }), 400
+        return jsonify(
+            {"error": f"per_page inválido: {per_page}. Opciones: {sorted(PDF_LAYOUTS)}."}
+        ), 400
 
     db_path = current_app.config["DB_PATH"]
     images_data = get_images_by_month(year_month, db_path=db_path)
@@ -528,50 +425,16 @@ def pdf_export(year_month):
     if not images_data:
         return jsonify({"error": f"No hay imágenes para {year_month}."}), 404
 
-    from PIL import Image as PILImage
-
-    # Hoja carta a 200 DPI: 8.5" × 11" → 1700 × 2200 px
-    PAGE_W, PAGE_H = 1700, 2200
-    MARGIN_X, MARGIN_Y = 80, 80
-    GAP_X, GAP_Y = 24, 24
-    COLS, ROWS = PDF_LAYOUTS[per_page]
-    CELL_W = (PAGE_W - 2 * MARGIN_X - (COLS - 1) * GAP_X) // COLS
-    CELL_H = (PAGE_H - 2 * MARGIN_Y - (ROWS - 1) * GAP_Y) // ROWS
-
-    def _load_img(path):
-        img = PILImage.open(path).convert("RGB")
-        img.thumbnail((CELL_W, CELL_H), PILImage.LANCZOS)
-        return img
-
-    def _build_page(chunk):
-        page = PILImage.new("RGB", (PAGE_W, PAGE_H), (255, 255, 255))
-        for idx, img in enumerate(chunk):
-            row, col = divmod(idx, COLS)
-            cell_x = MARGIN_X + col * (CELL_W + GAP_X)
-            cell_y = MARGIN_Y + row * (CELL_H + GAP_Y)
-            paste_x = cell_x + (CELL_W - img.width) // 2
-            paste_y = cell_y + (CELL_H - img.height) // 2
-            page.paste(img, (paste_x, paste_y))
-        return page
-
-    pil_images = []
-    for rec in images_data:
-        try:
-            pil_images.append(_load_img(rec["processed_path"]))
-        except Exception as exc:
-            logger.warning("No se pudo cargar imagen para PDF: %s — %s",
-                           rec["processed_path"], exc)
-
-    if not pil_images:
+    try:
+        with tempfile.TemporaryDirectory(prefix="foto-logger-pdf-") as temporary:
+            generated, _pages = generate_pdf(
+                images_data,
+                Path(temporary) / "export.pdf",
+                per_page=per_page,
+            )
+            buf = io.BytesIO(generated.read_bytes())
+    except ValueError:
         return jsonify({"error": "No se pudieron cargar las imágenes del mes."}), 500
-
-    pages = []
-    for i in range(0, len(pil_images), per_page):
-        pages.append(_build_page(pil_images[i : i + per_page]))
-
-    buf = io.BytesIO()
-    pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:], resolution=200)
-    buf.seek(0)
 
     return send_file(
         buf,
@@ -600,14 +463,12 @@ def geocode():
     # Primero intenta parsear como coordenadas (no requiere internet)
     lat, lon = _parse_coord_string(q)
     if lat is not None and lon is not None:
-        return jsonify({"lat": lat, "lon": lon, "source": "coords",
-                        "display": f"{lat}, {lon}"})
+        return jsonify({"lat": lat, "lon": lon, "source": "coords", "display": f"{lat}, {lon}"})
 
     # Luego intenta geocodificar como dirección
     lat, lon, display_name = _geocode_address(q)
     if lat is not None:
-        return jsonify({"lat": lat, "lon": lon, "source": "geocode",
-                        "display": display_name})
+        return jsonify({"lat": lat, "lon": lon, "source": "geocode", "display": display_name})
 
     return jsonify({"error": "No se encontraron resultados para esa dirección."}), 404
 
@@ -633,8 +494,7 @@ def mobile_upload():
     valid_files = [f for f in files if f and f.filename != "" and _allowed(f.filename)]
 
     if not valid_files:
-        return render_template("mobile.html",
-                               error="No se seleccionó ninguna imagen válida.")
+        return render_template("mobile.html", error="No se seleccionó ninguna imagen válida.")
 
     orig_dir = Path(current_app.config["ORIGINAL_DIR"])
     pending = []
@@ -650,9 +510,16 @@ def mobile_upload():
             continue
         ts = _parse_datetime_exif(str(orig_path)) or now_ts
         lat, lon = _parse_gps_exif(str(orig_path))
-        pending.append({"filename": name, "original_name": file.filename,
-                        "ts": ts, "lat": lat, "lon": lon,
-                        "gps_detected": lat is not None})
+        pending.append(
+            {
+                "filename": name,
+                "original_name": file.filename,
+                "ts": ts,
+                "lat": lat,
+                "lon": lon,
+                "gps_detected": lat is not None,
+            }
+        )
 
     if not pending:
         return render_template("mobile.html", error="No se pudo guardar ninguna imagen.")
@@ -713,21 +580,32 @@ def mobile_confirm():
         name, ts = item["filename"], item["ts"]
         proc_name = name.rsplit(".", 1)[0] + ".jpg"
         try:
-            add_timestamp(str(orig_dir / name), str(proc_dir / proc_name),
-                          timestamp=ts, latitude=latitude, longitude=longitude)
-            insert_image(filename=proc_name,
-                         original_path=str(orig_dir / name),
-                         processed_path=str(proc_dir / proc_name),
-                         created_at=ts, processed_at=ts,
-                         latitude=latitude, longitude=longitude,
-                         db_path=db_path)
+            add_timestamp(
+                str(orig_dir / name),
+                str(proc_dir / proc_name),
+                timestamp=ts,
+                latitude=latitude,
+                longitude=longitude,
+            )
+            insert_image(
+                filename=proc_name,
+                original_path=str(orig_dir / name),
+                processed_path=str(proc_dir / proc_name),
+                created_at=ts,
+                processed_at=ts,
+                latitude=latitude,
+                longitude=longitude,
+                db_path=db_path,
+            )
             processed += 1
         except Exception as exc:
             logger.error("Error procesando %s: %s", name, exc)
             Path(orig_dir / name).unlink(missing_ok=True)
 
-    return render_template("mobile.html",
-                           success=f"✓ {processed} foto{'s' if processed != 1 else ''} guardada{'s' if processed != 1 else ''}.")
+    return render_template(
+        "mobile.html",
+        success=f"✓ {processed} foto{'s' if processed != 1 else ''} guardada{'s' if processed != 1 else ''}.",
+    )
 
 
 @bp.route("/export/<year_month>")

@@ -1,6 +1,6 @@
+import logging
 import re
 import shutil
-import logging
 from pathlib import Path
 
 logger = logging.getLogger(__name__)

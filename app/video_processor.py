@@ -32,13 +32,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
-import os
-
+from app.ffmpeg_tools import binary
 from app.image_processor import _FONT_CANDIDATES, decimal_to_dms
 
 
@@ -52,6 +51,7 @@ def _font_path_for_ffmpeg() -> str | None:
         if os.path.exists(path):
             return path
     return None
+
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +73,11 @@ def _pick_h264_encoder() -> tuple[str, list[str]]:
 
     try:
         out = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-encoders"],
-            capture_output=True, text=True, check=True, timeout=10,
+            [binary("ffmpeg"), "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
         ).stdout
     except (subprocess.SubprocessError, FileNotFoundError):
         out = ""
@@ -88,11 +91,10 @@ def _pick_h264_encoder() -> tuple[str, list[str]]:
         _VIDEO_ENCODER = ("mpeg4", ["-q:v", "5"])
     return _VIDEO_ENCODER
 
+
 # Apple/Android codifican GPS en metadata como ISO 6709:
 #   "+06.2594-075.5930+1483.300/"  (lat, lon, opcional altitud)
-_ISO6709_RE = re.compile(
-    r"^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)(?:([+-]\d+(?:\.\d+)?))?/?$"
-)
+_ISO6709_RE = re.compile(r"^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)(?:([+-]\d+(?:\.\d+)?))?/?$")
 
 
 class VideoProcessingError(RuntimeError):
@@ -130,7 +132,9 @@ def extract_video_metadata(path: str | Path) -> dict:
 
     # Duración
     try:
-        result["duration_s"] = float(fmt.get("duration"))
+        duration_value = fmt.get("duration")
+        if duration_value is not None:
+            result["duration_s"] = float(duration_value)
     except (TypeError, ValueError):
         pass
 
@@ -190,12 +194,18 @@ def generate_thumbnail(
         raise VideoProcessingError(f"No existe el video: {video_path}")
 
     cmd = [
-        "ffmpeg", "-y",
-        "-ss", str(at_second),
-        "-i", str(video_path),
-        "-frames:v", "1",
-        "-vf", f"scale='if(gt(iw,ih),min({max_side},iw),-2)':'if(gt(ih,iw),min({max_side},ih),-2)'",
-        "-q:v", "3",
+        binary("ffmpeg"),
+        "-y",
+        "-ss",
+        str(at_second),
+        "-i",
+        str(video_path),
+        "-frames:v",
+        "1",
+        "-vf",
+        f"scale='if(gt(iw,ih),min({max_side},iw),-2)':'if(gt(ih,iw),min({max_side},ih),-2)'",
+        "-q:v",
+        "3",
         str(output_path),
     ]
     _run_ffmpeg(cmd)
@@ -208,6 +218,9 @@ def process_video(
     latitude: float | None = None,
     longitude: float | None = None,
     overlay_seconds: float = 1.5,
+    *,
+    position: str = "bottom",
+    scale: float = 1.0,
 ) -> Path:
     """Re-encode el video con timestamp + GPS quemados al inicio y al final.
 
@@ -234,7 +247,8 @@ def process_video(
     if not input_path.exists():
         raise VideoProcessingError(f"No existe el video: {input_path}")
 
-    duration = _probe_duration(input_path)
+    video_metadata = extract_video_metadata(input_path)
+    duration = video_metadata.get("duration_s")
     if duration is None or duration <= 0:
         # No conocemos la duración — mostramos overlay todo el video.
         enable_expr = "1"
@@ -250,21 +264,28 @@ def process_video(
     font_arg = f"fontfile='{font_path}':" if font_path else ""
 
     filters = []
+    divisor = max(11.0, min(44.0, 22.0 / max(0.5, min(float(scale), 2.0))))
+    height = video_metadata.get("size", [None, None])[1] or 720
+    # FFmpeg 9's drawtext accepts expressions for most positions but some
+    # builds reject a fractional fontsize expression at runtime. Resolve it
+    # once from the probed frame height and pass an integer instead.
+    font_size = max(12, round(float(height) / divisor))
+    y_position = "20" if position == "top" else "h-th-20"
     timestamp_safe = _escape_for_drawtext(timestamp)
     filters.append(
         f"drawtext={font_arg}text='{timestamp_safe}':"
-        f"fontsize=h/22:fontcolor=white@0.95:"
+        f"fontsize={font_size}:fontcolor=white@0.95:"
         f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
-        f"x=w-tw-20:y=h-th-20:"
+        f"x=w-tw-20:y={y_position}:"
         f"enable='{enable_expr}'"
     )
     if latitude is not None and longitude is not None:
         dms_safe = _escape_for_drawtext(decimal_to_dms(latitude, longitude))
         filters.append(
             f"drawtext={font_arg}text='{dms_safe}':"
-            f"fontsize=h/22:fontcolor=white@0.95:"
+            f"fontsize={font_size}:fontcolor=white@0.95:"
             f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
-            f"x=20:y=h-th-20:"
+            f"x=20:y={y_position}:"
             f"enable='{enable_expr}'"
         )
 
@@ -272,13 +293,23 @@ def process_video(
     encoder, enc_args = _pick_h264_encoder()
 
     cmd = [
-        "ffmpeg", "-y",
-        "-i", str(input_path),
-        "-vf", vf,
-        "-c:v", encoder, *enc_args,
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k",
-        "-movflags", "+faststart",
+        binary("ffmpeg"),
+        "-y",
+        "-i",
+        str(input_path),
+        "-vf",
+        vf,
+        "-c:v",
+        encoder,
+        *enc_args,
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
         str(output_path),
     ]
     _run_ffmpeg(cmd)
@@ -287,10 +318,14 @@ def process_video(
 
 # -------- helpers ------------------------------------------------------
 
+
 def _ffprobe_json(path: str | Path) -> dict:
     cmd = [
-        "ffprobe", "-v", "error",
-        "-print_format", "json",
+        binary("ffprobe"),
+        "-v",
+        "error",
+        "-print_format",
+        "json",
         "-show_format",
         "-show_streams",
         str(path),
@@ -320,7 +355,8 @@ def _probe_duration(path: str | Path) -> float | None:
 
 def _run_ffmpeg(cmd: list[str], timeout: int = 600) -> None:
     """Ejecuta ffmpeg sincrónico. Lanza VideoProcessingError con stderr en caso de fallo."""
-    if shutil.which(cmd[0]) is None:
+    executable = Path(cmd[0])
+    if executable.is_absolute() and not executable.is_file():
         raise VideoProcessingError(f"{cmd[0]} no está instalado")
     try:
         subprocess.run(cmd, capture_output=True, check=True, text=True, timeout=timeout)
@@ -333,11 +369,11 @@ def _run_ffmpeg(cmd: list[str], timeout: int = 600) -> None:
             except OSError:
                 pass
         stderr_tail = (exc.stderr or "").strip().splitlines()[-10:]
-        raise VideoProcessingError(
-            "ffmpeg falló: " + "\n".join(stderr_tail)
-        ) from exc
+        raise VideoProcessingError("ffmpeg falló: " + "\n".join(stderr_tail)) from exc
     except subprocess.TimeoutExpired as exc:
         raise VideoProcessingError(f"ffmpeg timeout ({timeout}s)") from exc
+    except FileNotFoundError as exc:
+        raise VideoProcessingError(f"{cmd[0]} no está instalado") from exc
 
 
 def _escape_for_drawtext(text: str) -> str:
@@ -345,9 +381,4 @@ def _escape_for_drawtext(text: str) -> str:
 
     Los problemáticos son: `\\`, `:`, `'`, `%`.
     """
-    return (
-        text.replace("\\", "\\\\")
-        .replace(":", r"\:")
-        .replace("'", r"\'")
-        .replace("%", r"\%")
-    )
+    return text.replace("\\", "\\\\").replace(":", r"\:").replace("'", r"\'").replace("%", r"\%")

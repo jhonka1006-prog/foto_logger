@@ -1,6 +1,7 @@
-import os
 import logging
+import os
 from datetime import datetime
+
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ _FONT_CANDIDATES = [
 
 def decimal_to_dms(lat, lon):
     """Convierte coordenadas decimales a formato DMS: 6°15'34" N 75°35'35" O"""
+
     def _split(value):
         d = int(abs(value))
         m_f = (abs(value) - d) * 60
@@ -40,8 +42,7 @@ def decimal_to_dms(lat, lon):
     lat_dir = "N" if lat >= 0 else "S"
     lon_dir = "E" if lon >= 0 else "O"
     return (
-        f"{lat_d}°{lat_m:02d}'{lat_s:02d}\" {lat_dir} "
-        f"{lon_d}°{lon_m:02d}'{lon_s:02d}\" {lon_dir}"
+        f"{lat_d}°{lat_m:02d}'{lat_s:02d}\" {lat_dir} {lon_d}°{lon_m:02d}'{lon_s:02d}\" {lon_dir}"
     )
 
 
@@ -75,8 +76,17 @@ def _draw_label(draw, text, anchor_xy, font, *, anchor, pad_x, pad_y):
     draw.text((x, y), text, font=font, fill=(255, 255, 255, 255), anchor=anchor)
 
 
-def add_timestamp(input_path, output_path, timestamp=None,
-                  latitude=None, longitude=None):
+def add_timestamp(
+    input_path,
+    output_path,
+    timestamp=None,
+    latitude=None,
+    longitude=None,
+    *,
+    quality=92,
+    position="bottom",
+    scale=1.0,
+):
     if timestamp is None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -86,7 +96,7 @@ def add_timestamp(input_path, output_path, timestamp=None,
 
     # Fuente proporcional al menor lado (≈3 % del lado corto, mínimo 22 px)
     short_side = min(img.width, img.height)
-    font_size = max(22, short_side // 32)
+    font_size = max(22, round((short_side // 32) * max(0.5, min(float(scale), 2.0))))
     font = _get_font(font_size)
 
     # Padding interior y márgenes proporcionales a la fuente
@@ -109,10 +119,10 @@ def add_timestamp(input_path, output_path, timestamp=None,
             one_line = False
 
     # Línea inferior: timestamp abajo-derecha
-    ts_y = img.height - margin
-    _draw_label(draw, timestamp,
-                (img.width - margin, ts_y),
-                font, anchor="rd", pad_x=pad_x, pad_y=pad_y)
+    ts_y = margin + font_size + pad_y if position == "top" else img.height - margin
+    _draw_label(
+        draw, timestamp, (img.width - margin, ts_y), font, anchor="rd", pad_x=pad_x, pad_y=pad_y
+    )
 
     if coords_text:
         if one_line:
@@ -121,11 +131,11 @@ def add_timestamp(input_path, output_path, timestamp=None,
             # Apilado: coords sobre el timestamp
             line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
             coords_y = ts_y - line_h - max(6, pad_y // 2)
-        _draw_label(draw, coords_text,
-                    (margin, coords_y),
-                    font, anchor="ld", pad_x=pad_x, pad_y=pad_y)
+        _draw_label(
+            draw, coords_text, (margin, coords_y), font, anchor="ld", pad_x=pad_x, pad_y=pad_y
+        )
 
     result = Image.alpha_composite(img, overlay).convert("RGB")
-    result.save(str(output_path), format="JPEG", quality=92)
+    result.save(str(output_path), format="JPEG", quality=max(70, min(int(quality), 100)))
     logger.info("Processed: %s → %s", input_path, output_path)
     return timestamp
