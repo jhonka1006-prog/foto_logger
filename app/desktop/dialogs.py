@@ -160,7 +160,7 @@ class PreviewDialog(QDialog):
         body = QHBoxLayout()
         self.image = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.image.setMinimumSize(600, 450)
-        self.image.setStyleSheet("background: palette(dark); border-radius: 8px;")
+        self.image.setStyleSheet("background: transparent; border: none;")
         self.video = QVideoWidget()
         self.video.hide()
         self.audio = QAudioOutput(self)

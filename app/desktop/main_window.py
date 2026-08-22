@@ -562,7 +562,7 @@ class MainWindow(QMainWindow):
         self.model.set_icon_size(value)
         card_width = value + 45
         self.gallery_delegate.set_card_width(card_width)
-        self.gallery.setGridSize(QSize(card_width + 18, round(card_width * 0.75) + 18))
+        self.gallery.setGridSize(QSize(card_width + 18, self.gallery_delegate.card_height + 18))
         self.settings.thumbnail_size = value
 
     def _resolved_theme(self) -> str:

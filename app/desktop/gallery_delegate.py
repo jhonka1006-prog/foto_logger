@@ -42,7 +42,12 @@ class GalleryDelegate(QStyledItemDelegate):
         _option: QStyleOptionViewItem,
         _index: QModelIndex | QPersistentModelIndex,
     ) -> QSize:
-        return QSize(self.card_width + 18, round(self.card_width * 0.75) + 18)
+        return QSize(self.card_width + 18, self.card_height + 18)
+
+    @property
+    def card_height(self) -> int:
+        """A portrait-friendly frame that still works for landscape media."""
+        return round(self.card_width * 1.25)
 
     def paint(
         self,
@@ -58,14 +63,15 @@ class GalleryDelegate(QStyledItemDelegate):
             option.rect.x() + 7,
             option.rect.y() + 7,
             self.card_width,
-            round(self.card_width * 0.75),
+            self.card_height,
         )
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         path = QPainterPath()
         path.addRoundedRect(frame, 10, 10)
-        painter.fillPath(path, QColor(colors.paper_deep))
+        # Letterbox areas inherit the gallery paper instead of adding dark bars.
+        painter.fillPath(path, QColor(0, 0, 0, 0))
         painter.setClipPath(path)
 
         source = record.get("thumbnail_path") or record.get("processed_path")
@@ -87,7 +93,7 @@ class GalleryDelegate(QStyledItemDelegate):
         if latitude is not None and longitude is not None:
             coordinates = decimal_to_dms(latitude, longitude)
         if created:
-            self._corner_chip(
+            self._corner_label(
                 painter,
                 frame,
                 created,
@@ -96,7 +102,7 @@ class GalleryDelegate(QStyledItemDelegate):
                 level=1 if coordinates else 0,
             )
         if coordinates:
-            self._corner_chip(
+            self._corner_label(
                 painter,
                 frame,
                 coordinates,
@@ -106,9 +112,16 @@ class GalleryDelegate(QStyledItemDelegate):
 
         photo_code = str(record.get("photo_code") or "")
         if photo_code:
-            self._corner_chip(painter, frame, photo_code, corner="top-left", accent=False)
+            self._corner_label(painter, frame, photo_code, corner="top-left", accent=False)
         if record.get("media_type") == "video":
-            self._corner_chip(painter, frame, "▶ VIDEO", corner="top-right", accent=False)
+            self._corner_label(
+                painter,
+                frame,
+                "▶ VIDEO",
+                corner="top-right",
+                accent=False,
+                level=1,
+            )
         if record.get("favorite"):
             painter.setFont(QFont("Helvetica Neue", 14))
             painter.setPen(QColor(255, 235, 210))
@@ -132,14 +145,14 @@ class GalleryDelegate(QStyledItemDelegate):
             if not pixmap.isNull():
                 pixmap = pixmap.scaled(
                     size,
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
             self._pixmaps[key] = pixmap
         return self._pixmaps[key]
 
     @staticmethod
-    def _corner_chip(
+    def _corner_label(
         painter: QPainter,
         frame: QRect,
         text: str,
@@ -163,9 +176,10 @@ class GalleryDelegate(QStyledItemDelegate):
         margin = 10
         row_offset = level * (height + 5)
         if corner == "top-left":
-            x, y = frame.left() + margin, frame.top() + margin
+            x, y = frame.left() + margin, frame.top() + margin + row_offset
         elif corner == "top-right":
-            x, y = frame.right() - margin - width + 1, frame.top() + margin
+            x = frame.right() - margin - width + 1
+            y = frame.top() + margin + row_offset
         elif corner == "bottom-left":
             x = frame.left() + margin
             y = frame.bottom() - margin - height - row_offset + 1
@@ -173,9 +187,10 @@ class GalleryDelegate(QStyledItemDelegate):
             x = frame.right() - margin - width + 1
             y = frame.bottom() - margin - height - row_offset + 1
         rect = QRect(x, y, width, height)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 14, 8, 178))
-        painter.drawRoundedRect(rect, 12, 12)
         painter.setFont(font)
+        alignment = Qt.AlignmentFlag.AlignCenter
+        # Transparent label: only a tight text shadow, never a filled panel.
+        painter.setPen(QColor(0, 0, 0, 210))
+        painter.drawText(rect.translated(1, 1), alignment, visible_text)
         painter.setPen(QColor(255, 190, 135) if accent else QColor(255, 255, 255))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, visible_text)
+        painter.drawText(rect, alignment, visible_text)

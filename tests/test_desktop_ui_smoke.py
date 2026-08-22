@@ -185,7 +185,7 @@ def test_confirmation_keeps_code_and_metadata_in_sync_and_success_leaves_queue(t
     assert page.cancel_button.isEnabled()
 
 
-def test_gallery_preview_keeps_image_bright_outside_local_metadata_chips(tmp_path):
+def test_gallery_preview_shows_full_portrait_with_transparent_labels(tmp_path):
     _application()
     portrait = QImage(300, 600, QImage.Format.Format_RGB32)
     portrait.fill(QColor("#00ff00"))
@@ -196,19 +196,31 @@ def test_gallery_preview_keeps_image_bright_outside_local_metadata_chips(tmp_pat
     source = tmp_path / "portrait.png"
     assert portrait.save(str(source))
 
-    model = GalleryModel([{"thumbnail_path": str(source)}])
+    model = GalleryModel(
+        [
+            {
+                "thumbnail_path": str(source),
+                "photo_code": "FL-20260822-ABC123",
+                "created_at": "2026-08-22 10:30:00",
+            }
+        ]
+    )
     delegate = GalleryDelegate(card_width=300)
-    rendered = QImage(330, 250, QImage.Format.Format_RGB32)
+    rendered = QImage(330, 410, QImage.Format.Format_RGB32)
     rendered.fill(QColor("#faf5ed"))
     painter = QPainter(rendered)
     option = QStyleOptionViewItem()
-    option.rect = QRect(0, 0, 330, 250)
+    option.rect = QRect(0, 0, 330, 410)
     delegate.paint(painter, option, model.index(0))
     painter.end()
 
-    # The middle of the crop is green. It must retain the source luminance;
-    # the previous full-width gradient made this area visibly dark.
-    center = rendered.pixelColor(157, 120)
+    # The full portrait is visible: neither the top nor bottom band is cropped.
+    assert rendered.pixelColor(157, 12).red() > 220
+    center = rendered.pixelColor(157, 195)
     assert center.green() > 220 and center.red() < 30 and center.blue() < 30
-    lower_center = rendered.pixelColor(157, 205)
-    assert lower_center.green() > 220 and lower_center.red() < 30
+    assert rendered.pixelColor(157, 378).blue() > 220
+
+    # A point inside the old black badge area keeps the source color: labels
+    # now have a completely transparent background.
+    transparent_label_area = rendered.pixelColor(150, 22)
+    assert transparent_label_area.red() > 220 and transparent_label_area.green() < 30
