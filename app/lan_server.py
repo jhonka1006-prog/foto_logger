@@ -47,8 +47,9 @@ class LanAddress:
 
 
 class LanServer:
-    def __init__(self, paths: AppPaths, port: int = 5000):
+    def __init__(self, paths: AppPaths, port: int = 5000, api_token: str = ""):
         self.paths = paths
+        self.api_token = api_token
         self.address = LanAddress("0.0.0.0", port)
         self._server: BaseWSGIServer | None = None
         self._thread: threading.Thread | None = None
@@ -66,6 +67,7 @@ class LanServer:
                 "APP_PATHS": self.paths,
                 "BACKUP_KEEP": 7,
                 "STARTUP_BACKUP": False,
+                "API_TOKEN": self.api_token,
             }
         )
         self._server = make_server(self.address.host, self.address.port, app, threaded=True)

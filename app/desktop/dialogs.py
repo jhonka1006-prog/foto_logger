@@ -1,25 +1,29 @@
 from __future__ import annotations
 
+import html
 import json
 import shutil
-import subprocess
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QDateTime, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QDateTime, QProcess, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap, QResizeEvent
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
+    QDateTimeEdit,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QMessageBox,
     QPushButton,
@@ -33,9 +37,11 @@ from PySide6.QtWidgets import (
 )
 
 from app.backup import list_backups, restore_backup
+from app.database import update_image_capture
 from app.desktop.workers import FunctionWorker
 from app.ffmpeg_tools import resolve_ffmpeg
 from app.image_processor import decimal_to_dms
+from app.location_service import GeocodingError, geocode_address
 from app.media_service import ImportCandidate, MediaService
 from app.paths import AppPaths
 from app.photo_codes import generate_photo_code
@@ -51,9 +57,9 @@ class ImportConfirmationDialog(QDialog):
         self.resize(900, min(650, 240 + len(candidates) * 45))
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Revisa la fecha y las coordenadas antes de crear derivados."))
-        self.table = QTableWidget(len(candidates), 6)
+        self.table = QTableWidget(len(candidates), 7)
         self.table.setHorizontalHeaderLabels(
-            ["Código", "Archivo", "Tipo", "Fecha y hora", "Latitud", "Longitud"]
+            ["Código", "Archivo", "Tipo", "Fecha y hora", "Dirección", "Latitud", "Longitud"]
         )
         self.table.setObjectName("importConfirmationTable")
         for row, candidate in enumerate(candidates):
@@ -67,14 +73,15 @@ class ImportConfirmationDialog(QDialog):
             self.table.setItem(row, 1, name)
             self.table.setItem(row, 2, kind)
             self.table.setItem(row, 3, QTableWidgetItem(candidate.captured_at))
+            self.table.setItem(row, 4, QTableWidgetItem(candidate.address))
             self.table.setItem(
                 row,
-                4,
+                5,
                 QTableWidgetItem("" if candidate.latitude is None else str(candidate.latitude)),
             )
             self.table.setItem(
                 row,
-                5,
+                6,
                 QTableWidgetItem("" if candidate.longitude is None else str(candidate.longitude)),
             )
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -93,12 +100,15 @@ class ImportConfirmationDialog(QDialog):
     def _validate(self) -> None:
         for row, candidate in enumerate(self.candidates):
             captured_item = self.table.item(row, 3)
-            latitude_item = self.table.item(row, 4)
-            longitude_item = self.table.item(row, 5)
+            address_item = self.table.item(row, 4)
+            latitude_item = self.table.item(row, 5)
+            longitude_item = self.table.item(row, 6)
             assert captured_item is not None
+            assert address_item is not None
             assert latitude_item is not None
             assert longitude_item is not None
             captured = captured_item.text().strip()
+            address = address_item.text().strip()
             if not QDateTime.fromString(captured, "yyyy-MM-dd HH:mm:ss").isValid():
                 QMessageBox.warning(
                     self, "Fecha inválida", f"Revisa la fecha de {candidate.source.name}."
@@ -120,12 +130,26 @@ class ImportConfirmationDialog(QDialog):
                     f"Revisa las coordenadas de {candidate.source.name}.",
                 )
                 return
+            if address and (address != candidate.address or latitude is None):
+                try:
+                    location = geocode_address(address)
+                except GeocodingError as error:
+                    QMessageBox.warning(self, "No se encontró la dirección", str(error))
+                    return
+                address = location.address
+                latitude = location.latitude
+                longitude = location.longitude
+                address_item.setText(address)
+                latitude_item.setText(f"{latitude:.7f}")
+                longitude_item.setText(f"{longitude:.7f}")
             if candidate.captured_at != captured:
                 candidate.photo_code = generate_photo_code(captured)
             candidate.captured_at = captured
             candidate.latitude = latitude
             candidate.longitude = longitude
+            candidate.address = address
             candidate.metadata["datetime"] = captured
+            candidate.metadata["address"] = address or None
             gps = candidate.metadata.setdefault("gps", {})
             gps.update(
                 {
@@ -143,23 +167,35 @@ class ImportConfirmationDialog(QDialog):
 
 class PreviewDialog(QDialog):
     export_requested = Signal(dict)
+    metadata_changed = Signal()
 
     def __init__(
         self,
         records: list[dict[str, Any]],
         current: int,
+        db_path: str | Path | None = None,
+        service: MediaService | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.records = records
         self.current = current
+        self.db_path = db_path
+        self.service = service
         self._image_source = QPixmap()
+        self._technical_metadata: dict[str, Any] = {}
         self.setWindowTitle("Vista previa")
         self.resize(1050, 720)
+        self.setMinimumSize(760, 520)
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 18, 18, 16)
+        outer.setSpacing(12)
         body = QHBoxLayout()
+        body.setSpacing(18)
         self.image = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        self.image.setMinimumSize(600, 450)
+        # Keep the preview usable on smaller windows; the image itself is
+        # always fitted to the live available area without changing ratio.
+        self.image.setMinimumSize(320, 240)
         self.image.setStyleSheet("background: transparent; border: none;")
         self.video = QVideoWidget()
         self.video.hide()
@@ -172,26 +208,53 @@ class PreviewDialog(QDialog):
         media.addWidget(self.video, 1)
         body.addLayout(media, 3)
         self.metadata = QTextEdit(readOnly=True)
-        self.metadata.setMinimumWidth(300)
-        body.addWidget(self.metadata, 1)
+        self.metadata.setObjectName("previewMetadata")
+        self.metadata.setAccessibleName("Información de la foto")
+        self.metadata.setMinimumWidth(260)
+        self.metadata.setMaximumWidth(360)
+        metadata_column = QVBoxLayout()
+        metadata_column.setSpacing(8)
+        metadata_column.addWidget(self.metadata, 1)
+        self.technical_button = QPushButton("Ver metadatos técnicos")
+        self.technical_button.setObjectName("secondaryButton")
+        self.technical_button.setAccessibleName("Ver metadatos técnicos")
+        self.technical_button.clicked.connect(self._show_technical_metadata)
+        self.edit_metadata_button = QPushButton("Editar fecha y ubicación…")
+        self.edit_metadata_button.setObjectName("secondaryButton")
+        self.edit_metadata_button.setAccessibleName("Editar fecha, hora y coordenadas")
+        self.edit_metadata_button.clicked.connect(self._edit_metadata)
+        self.edit_metadata_button.setEnabled(db_path is not None or service is not None)
+        self.edit_metadata_button.setToolTip(
+            "Edita los datos guardados en la biblioteca sin modificar el archivo original"
+            if db_path is not None or service is not None
+            else "Edición no disponible en esta vista"
+        )
+        metadata_column.addWidget(self.edit_metadata_button)
+        metadata_column.addWidget(self.technical_button)
+        body.addLayout(metadata_column, 1)
         outer.addLayout(body, 1)
         controls = QHBoxLayout()
-        previous = QPushButton("‹ Anterior")
-        next_button = QPushButton("Siguiente ›")
-        reveal = QPushButton("Mostrar en Finder")
-        export = QPushButton("Exportar…")
-        copy_coords = QPushButton("Copiar coordenadas")
-        previous.clicked.connect(lambda: self._step(-1))
-        next_button.clicked.connect(lambda: self._step(1))
-        reveal.clicked.connect(self._reveal)
-        export.clicked.connect(lambda: self.export_requested.emit(self.record))
-        copy_coords.clicked.connect(self._copy_coords)
-        controls.addWidget(previous)
-        controls.addWidget(next_button)
+        self.previous_button = QPushButton("‹ Anterior")
+        self.next_button = QPushButton("Siguiente ›")
+        self.reveal_button = QPushButton("Mostrar en Finder")
+        self.export_button = QPushButton("Exportar…")
+        self.copy_coords_button = QPushButton("Copiar coordenadas")
+        self.previous_button.setAccessibleName("Foto anterior")
+        self.next_button.setAccessibleName("Foto siguiente")
+        self.reveal_button.setAccessibleName("Mostrar archivo en Finder")
+        self.export_button.setAccessibleName("Exportar archivo")
+        self.copy_coords_button.setAccessibleName("Copiar coordenadas")
+        self.previous_button.clicked.connect(lambda: self._step(-1))
+        self.next_button.clicked.connect(lambda: self._step(1))
+        self.reveal_button.clicked.connect(self._reveal)
+        self.export_button.clicked.connect(lambda: self.export_requested.emit(self.record))
+        self.copy_coords_button.clicked.connect(self._copy_coords)
+        controls.addWidget(self.previous_button)
+        controls.addWidget(self.next_button)
         controls.addStretch()
-        controls.addWidget(copy_coords)
-        controls.addWidget(reveal)
-        controls.addWidget(export)
+        controls.addWidget(self.copy_coords_button)
+        controls.addWidget(self.reveal_button)
+        controls.addWidget(self.export_button)
         outer.addLayout(controls)
         self._load()
 
@@ -202,38 +265,113 @@ class PreviewDialog(QDialog):
     def _load(self) -> None:
         record = self.record
         self.setWindowTitle(record.get("original_name") or record.get("filename") or "Vista previa")
-        if record.get("media_type") == "video":
+        processed = Path(str(record.get("processed_path") or ""))
+        original = Path(str(record.get("original_path") or ""))
+        display_path = processed if processed.is_file() else original
+        if record.get("media_type") == "video" and display_path.is_file():
             self.image.hide()
             self.video.show()
-            self.player.setSource(QUrl.fromLocalFile(record["processed_path"]))
+            self.player.setSource(QUrl.fromLocalFile(str(display_path)))
             self.player.play()
         else:
             self.player.stop()
             self.video.hide()
             self.image.show()
-            self._image_source = QPixmap(record["processed_path"])
-            self._fit_image()
+            self._image_source = QPixmap(str(display_path)) if display_path.is_file() else QPixmap()
+            if self._image_source.isNull():
+                self.image.clear()
+                self.image.setText("No se encontró el archivo para la vista previa.")
+            else:
+                self._fit_image()
         raw_metadata = record.get("metadata_json")
         try:
-            metadata = json.loads(raw_metadata) if raw_metadata else {}
-        except json.JSONDecodeError:
+            parsed = json.loads(raw_metadata) if raw_metadata else {}
+            metadata = parsed if isinstance(parsed, dict) else {}
+        except (json.JSONDecodeError, TypeError):
             metadata = {}
+        self._technical_metadata = metadata
+        self.technical_button.setEnabled(bool(metadata))
+        self.metadata.setHtml(self._metadata_html(record, metadata))
         lat, lon = record.get("latitude"), record.get("longitude")
-        dms = decimal_to_dms(lat, lon) if lat is not None and lon is not None else "Sin coordenadas"
-        lines = [
-            f"Nombre: {record.get('original_name') or record.get('filename')}",
-            f"Fecha: {record.get('created_at') or '—'}",
-            f"Coordenadas: {dms}",
-            f"Altitud: {record.get('altitude') if record.get('altitude') is not None else '—'}",
-            f"Cámara: {record.get('camera') or '—'}",
-            f"Lente: {record.get('lens') or '—'}",
-            "",
-            f"Original: {record.get('original_path')}",
-            f"Procesado: {record.get('processed_path')}",
-            "",
-            json.dumps(metadata, ensure_ascii=False, indent=2),
-        ]
-        self.metadata.setPlainText("\n".join(lines))
+        has_coordinates = lat is not None and lon is not None
+        self.copy_coords_button.setEnabled(has_coordinates)
+        self.copy_coords_button.setText("Copiar coordenadas")
+        self.copy_coords_button.setToolTip(
+            "Copia latitud y longitud"
+            if has_coordinates
+            else "Esta foto no contiene coordenadas GPS"
+        )
+        self.copy_coords_button.setAccessibleDescription(self.copy_coords_button.toolTip())
+        self.reveal_button.setEnabled(processed.is_file() or original.is_file())
+        self.reveal_button.setToolTip(
+            "Revela el archivo en Finder"
+            if self.reveal_button.isEnabled()
+            else "El archivo ya no está disponible"
+        )
+        self.export_button.setEnabled(processed.is_file())
+        self.export_button.setToolTip(
+            "Exporta el archivo procesado"
+            if processed.is_file()
+            else "El archivo procesado ya no está disponible"
+        )
+        self.previous_button.setEnabled(self.current > 0)
+        self.next_button.setEnabled(self.current < len(self.records) - 1)
+
+    @staticmethod
+    def _metadata_html(record: dict[str, Any], metadata: dict[str, Any]) -> str:
+        rows: list[tuple[str, str]] = []
+
+        def add(label: str, value: object) -> None:
+            if value is not None and str(value).strip():
+                rows.append((label, str(value)))
+
+        add("Nombre", record.get("original_name") or record.get("filename") or "Sin nombre")
+        add("Código", record.get("photo_code"))
+        add("Fecha", _human_capture_date(record.get("created_at")))
+        add("Tipo", "Vídeo" if record.get("media_type") == "video" else "Fotografía")
+        add("Dirección", record.get("address") or metadata.get("address"))
+        add("Cámara", record.get("camera") or metadata.get("camera"))
+        add("Lente", record.get("lens") or metadata.get("lens"))
+        size = metadata.get("size")
+        if isinstance(size, list) and len(size) >= 2 and all(size[:2]):
+            add("Resolución", f"{size[0]} × {size[1]}")
+        add("Formato", metadata.get("format") or metadata.get("codec"))
+        settings = metadata.get("settings")
+        if isinstance(settings, str):
+            for setting in (part.strip() for part in settings.split("·")):
+                if setting.startswith("f/"):
+                    add("Apertura", setting.replace("f/", "ƒ/", 1))
+                elif setting.startswith("ISO"):
+                    add("ISO", setting.removeprefix("ISO "))
+                elif setting.endswith("mm"):
+                    add("Distancia focal", setting.replace("mm", " mm"))
+                elif setting.endswith("s"):
+                    add("Velocidad", setting.replace("s", " s"))
+        duration = metadata.get("duration_s")
+        if isinstance(duration, (int, float)):
+            add("Duración", _human_duration(float(duration)))
+        lat, lon = record.get("latitude"), record.get("longitude")
+        add(
+            "GPS",
+            decimal_to_dms(lat, lon) if lat is not None and lon is not None else "Sin coordenadas",
+        )
+        altitude = record.get("altitude")
+        if altitude is None and isinstance(metadata.get("gps"), dict):
+            altitude = metadata["gps"].get("altitude_m")
+        add("Altitud", f"{altitude:g} m" if isinstance(altitude, (int, float)) else "—")
+        original = Path(str(record.get("original_path") or ""))
+        processed = Path(str(record.get("processed_path") or ""))
+        add("Original", "Disponible" if original.is_file() else "No disponible")
+        add("Procesado", "Disponible" if processed.is_file() else "No disponible")
+
+        blocks = []
+        for label, value in rows:
+            blocks.append(
+                '<p style="margin:0 0 11px 0">'
+                f'<span style="color:#7a736e;font-size:11px">{html.escape(label.upper())}</span><br>'
+                f'<span style="color:#201914;font-size:13px">{html.escape(value)}</span></p>'
+            )
+        return "".join(blocks)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -257,24 +395,91 @@ class PreviewDialog(QDialog):
         )
 
     def _step(self, delta: int) -> None:
-        self.current = (self.current + delta) % len(self.records)
-        self._load()
+        target = self.current + delta
+        if 0 <= target < len(self.records):
+            self.current = target
+            self._load()
 
     def _reveal(self) -> None:
-        subprocess.Popen(["open", "-R", self.record["processed_path"]])
+        processed = Path(str(self.record.get("processed_path") or ""))
+        original = Path(str(self.record.get("original_path") or ""))
+        target = processed if processed.is_file() else original
+        if not target.is_file():
+            QMessageBox.information(
+                self,
+                "Archivo no disponible",
+                "No se encontró el original ni el archivo procesado.",
+            )
+            return
+        # `open -R` reveals and selects the file instead of merely opening its folder.
+        started = QProcess.startDetached("open", ["-R", str(target)])
+        success = started[0] if isinstance(started, tuple) else started
+        if not success:
+            QMessageBox.warning(self, "Finder", "No se pudo revelar el archivo en Finder.")
 
     def _copy_coords(self) -> None:
         lat, lon = self.record.get("latitude"), self.record.get("longitude")
         if lat is not None and lon is not None:
-            from PySide6.QtWidgets import QApplication
-
             QApplication.clipboard().setText(f"{lat}, {lon}")
+            self.copy_coords_button.setText("Coordenadas copiadas")
+            QTimer.singleShot(1400, lambda: self.copy_coords_button.setText("Copiar coordenadas"))
+
+    def _show_technical_metadata(self) -> None:
+        if not self._technical_metadata:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Metadatos técnicos")
+        dialog.resize(620, 480)
+        layout = QVBoxLayout(dialog)
+        text = QTextEdit(readOnly=True)
+        text.setPlainText(json.dumps(self._technical_metadata, ensure_ascii=False, indent=2))
+        layout.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
+    def _edit_metadata(self) -> None:
+        if (self.db_path is None and self.service is None) or self.record.get("id") is None:
+            return
+        dialog = CaptureMetadataDialog(self.record, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        captured_at, address, latitude, longitude = dialog.values()
+        try:
+            if self.service is not None:
+                updated = self.service.update_capture(
+                    int(self.record["id"]), captured_at, latitude, longitude, address
+                )
+            else:
+                updated = update_image_capture(
+                    int(self.record["id"]),
+                    captured_at,
+                    latitude,
+                    longitude,
+                    self.db_path,
+                    address=address,
+                )
+        except (ValueError, LookupError, OSError) as error:
+            QMessageBox.warning(self, "No se pudieron guardar los cambios", str(error))
+            return
+        self.records[self.current] = updated
+        self._load()
+        self.metadata_changed.emit()
+        QMessageBox.information(
+            self,
+            "Datos actualizados",
+            "La dirección, las coordenadas, la fecha y la hora se actualizaron. "
+            "El archivo original no fue modificado.",
+        )
 
     def keyPressEvent(self, event: Any) -> None:
         if event.key() == Qt.Key.Key_Left:
             self._step(-1)
         elif event.key() == Qt.Key.Key_Right:
             self._step(1)
+        elif event.key() == Qt.Key.Key_Escape:
+            self.reject()
         elif event.key() == Qt.Key.Key_Space and self.record.get("media_type") == "video":
             if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
                 self.player.pause()
@@ -286,6 +491,120 @@ class PreviewDialog(QDialog):
     def closeEvent(self, event: Any) -> None:
         self.player.stop()
         super().closeEvent(event)
+
+
+class CaptureMetadataDialog(QDialog):
+    """Small validated form for the fields users may safely correct."""
+
+    def __init__(self, record: dict[str, Any], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Editar fecha y ubicación")
+        self.setMinimumWidth(430)
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Corrige la fecha, la hora o las coordenadas de este elemento. "
+            "Deja ambas coordenadas vacías para quitar la ubicación."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        form = QFormLayout()
+        self.captured_at = QDateTimeEdit()
+        self.captured_at.setCalendarPopup(True)
+        self.captured_at.setDisplayFormat("dd/MM/yyyy HH:mm:ss")
+        parsed = QDateTime.fromString(str(record.get("created_at") or ""), "yyyy-MM-dd HH:mm:ss")
+        self.captured_at.setDateTime(parsed if parsed.isValid() else QDateTime.currentDateTime())
+        self._original_address = str(record.get("address") or "").strip()
+        self.address = QLineEdit(self._original_address)
+        self.address.setPlaceholderText("Ejemplo: Carrera 43A #1-50, Medellín")
+        self.address.setAccessibleName("Dirección")
+        self.latitude = QLineEdit("" if record.get("latitude") is None else str(record["latitude"]))
+        self.longitude = QLineEdit(
+            "" if record.get("longitude") is None else str(record["longitude"])
+        )
+        self.latitude.setPlaceholderText("Ejemplo: 6.25944")
+        self.longitude.setPlaceholderText("Ejemplo: -75.59236")
+        self.latitude.setAccessibleName("Latitud")
+        self.longitude.setAccessibleName("Longitud")
+        form.addRow("Fecha y hora", self.captured_at)
+        form.addRow("Dirección", self.address)
+        form.addRow("Latitud", self.latitude)
+        form.addRow("Longitud", self.longitude)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar cambios")
+        buttons.accepted.connect(self._validate)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def values(self) -> tuple[str, str | None, float | None, float | None]:
+        latitude_text = self.latitude.text().strip().replace(",", ".")
+        longitude_text = self.longitude.text().strip().replace(",", ".")
+        return (
+            self.captured_at.dateTime().toString("yyyy-MM-dd HH:mm:ss"),
+            self.address.text().strip() or None,
+            float(latitude_text) if latitude_text else None,
+            float(longitude_text) if longitude_text else None,
+        )
+
+    def _validate(self) -> None:
+        address = self.address.text().strip()
+        if address and address != self._original_address:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                location = geocode_address(address)
+            except GeocodingError as error:
+                QMessageBox.warning(self, "No se encontró la dirección", str(error))
+                return
+            finally:
+                QApplication.restoreOverrideCursor()
+            self.address.setText(location.address)
+            self.latitude.setText(f"{location.latitude:.7f}")
+            self.longitude.setText(f"{location.longitude:.7f}")
+        latitude_text = self.latitude.text().strip()
+        longitude_text = self.longitude.text().strip()
+        if bool(latitude_text) != bool(longitude_text):
+            QMessageBox.warning(
+                self,
+                "Coordenadas incompletas",
+                "Escribe latitud y longitud juntas, o deja las dos vacías.",
+            )
+            return
+        try:
+            _captured_at, _address, latitude, longitude = self.values()
+            if latitude is not None and not -90 <= latitude <= 90:
+                raise ValueError("La latitud debe estar entre -90 y 90.")
+            if longitude is not None and not -180 <= longitude <= 180:
+                raise ValueError("La longitud debe estar entre -180 y 180.")
+        except ValueError as error:
+            QMessageBox.warning(
+                self,
+                "Coordenadas inválidas",
+                str(error) if str(error) else "Escribe coordenadas numéricas válidas.",
+            )
+            return
+        self.accept()
+
+
+def _human_capture_date(value: object) -> str:
+    if not value:
+        return "—"
+    try:
+        parsed = datetime.strptime(str(value)[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return str(value)
+    months = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+    return f"{parsed.day} {months[parsed.month - 1]} {parsed.year} · {parsed:%H:%M:%S}"
+
+
+def _human_duration(seconds: float) -> str:
+    whole = max(0, round(seconds))
+    minutes, remaining = divmod(whole, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{remaining:02d}"
+    return f"{minutes}:{remaining:02d}"
 
 
 class SettingsDialog(QDialog):
@@ -331,8 +650,8 @@ class SettingsDialog(QDialog):
 
         data = QWidget()
         data_form = QFormLayout(data)
-        location = QLabel(str(paths.root))
-        location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        location = QLabel("Carpeta de datos de Foto Logger")
+        location.setToolTip("Usa “Abrir carpeta” para ver su ubicación en Finder")
         open_data = QPushButton("Abrir carpeta")
         open_data.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.root)))
@@ -362,6 +681,39 @@ class SettingsDialog(QDialog):
         video_form.addRow("Origen", QLabel(installation.source))
         video_form.addRow("Versión", QLabel(installation.version() or "—"))
         tabs.addTab(video, "Vídeo")
+
+        integrations = QWidget()
+        integrations_form = QFormLayout(integrations)
+        api_note = QLabel(
+            "La API se activa desde el menú Compartir. Usa este token como "
+            "Bearer en bots y automatizaciones."
+        )
+        api_note.setWordWrap(True)
+        self.api_token = QLineEdit(settings.ensure_api_token())
+        self.api_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.api_token.setReadOnly(True)
+        self.api_token.setAccessibleName("Token de acceso API")
+        self.telegram_enabled = QCheckBox("Activar Telegram mientras Foto Logger esté abierto")
+        self.telegram_enabled.setChecked(settings.telegram_enabled)
+        show_token = QCheckBox("Mostrar token")
+        show_token.toggled.connect(
+            lambda shown: self.api_token.setEchoMode(
+                QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password
+            )
+        )
+        copy_token = QPushButton("Copiar token")
+        copy_token.clicked.connect(lambda: QApplication.clipboard().setText(self.api_token.text()))
+        regenerate_token = QPushButton("Generar token nuevo")
+        regenerate_token.clicked.connect(self._regenerate_api_token)
+        token_actions = QHBoxLayout()
+        token_actions.addWidget(copy_token)
+        token_actions.addWidget(regenerate_token)
+        integrations_form.addRow(api_note)
+        integrations_form.addRow("Telegram", self.telegram_enabled)
+        integrations_form.addRow("Token", self.api_token)
+        integrations_form.addRow("", show_token)
+        integrations_form.addRow("", token_actions)
+        tabs.addTab(integrations, "Integraciones")
 
         advanced = QWidget()
         advanced_form = QFormLayout(advanced)
@@ -396,8 +748,15 @@ class SettingsDialog(QDialog):
         self.settings.jpeg_quality = self.quality.value()
         self.settings.backups_enabled = self.backups_enabled.isChecked()
         self.settings.backup_retention = self.retention.value()
+        self.settings.api_token = self.api_token.text()
+        self.settings.telegram_enabled = self.telegram_enabled.isChecked()
         self.settings.save(self.paths.settings)
         self.accept()
+
+    def _regenerate_api_token(self) -> None:
+        import secrets
+
+        self.api_token.setText(secrets.token_urlsafe(32))
 
     def _show_diagnostics(self) -> None:
         from app.desktop.application import diagnostic
@@ -407,6 +766,53 @@ class SettingsDialog(QDialog):
             "Diagnóstico de Foto Logger",
             json.dumps(diagnostic(self.paths), ensure_ascii=False, indent=2),
         )
+
+
+class ApiAccessDialog(QDialog):
+    def __init__(self, api_url: str, token: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Conexión API")
+        self.setMinimumWidth(620)
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "Usa estos datos en Telegram, Shortcuts, n8n u otro servicio mientras "
+            "Foto Logger mantenga activa la conexión de red local."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        form = QFormLayout()
+        self.url = QLineEdit(api_url)
+        self.token = QLineEdit(token)
+        self.url.setReadOnly(True)
+        self.token.setReadOnly(True)
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("URL base", self.url)
+        form.addRow("Token Bearer", self.token)
+        layout.addLayout(form)
+        actions = QHBoxLayout()
+        copy_url = QPushButton("Copiar URL")
+        copy_token = QPushButton("Copiar token")
+        copy_curl = QPushButton("Copiar prueba curl")
+        copy_url.clicked.connect(lambda: QApplication.clipboard().setText(api_url))
+        copy_token.clicked.connect(lambda: QApplication.clipboard().setText(token))
+        copy_curl.clicked.connect(
+            lambda: QApplication.clipboard().setText(
+                f"curl -H 'Authorization: Bearer {token}' '{api_url}/health'"
+            )
+        )
+        actions.addWidget(copy_url)
+        actions.addWidget(copy_token)
+        actions.addWidget(copy_curl)
+        layout.addLayout(actions)
+        warning = QLabel(
+            "Solo red privada: esta conexión usa HTTP local. No abras el puerto 5000 "
+            "directamente a Internet."
+        )
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
 
 
 class BackupsDialog(QDialog):

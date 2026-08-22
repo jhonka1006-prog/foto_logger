@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -85,3 +86,27 @@ def default_pdf_name(year_month: str, per_page: int) -> str:
     if not _MONTH_RE.fullmatch(year_month):
         raise ValueError("El mes debe tener formato YYYY-MM")
     return f"foto_logger_{year_month}_{per_page}pp.pdf"
+
+
+def generate_pdf_copies(
+    records: Iterable[dict[str, Any]],
+    archive_dir: str | Path,
+    desktop_dir: str | Path,
+    *,
+    filename: str,
+    per_page: int = 6,
+) -> tuple[Path, Path, int]:
+    """Generate the primary PDF archive and export an automatic Desktop copy."""
+    archive = Path(archive_dir)
+    desktop = Path(desktop_dir)
+    archive.mkdir(parents=True, exist_ok=True)
+    desktop.mkdir(parents=True, exist_ok=True)
+    primary, pages = generate_pdf(records, archive / filename, per_page=per_page)
+    exported = desktop / filename
+    if exported.exists():
+        counter = 2
+        while exported.exists():
+            exported = desktop / f"{Path(filename).stem}-{counter}{Path(filename).suffix}"
+            counter += 1
+    shutil.copy2(primary, exported)
+    return primary, exported, pages

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import shutil
 import sqlite3
 from collections.abc import Iterator
@@ -13,7 +15,7 @@ from typing import Any
 from app.photo_codes import generate_photo_code, is_photo_code, legacy_photo_code
 
 _DEFAULT_DB = Path(__file__).parent.parent / "data" / "database.db"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
@@ -80,6 +82,7 @@ def init_db(db_path: str | Path | None = None) -> None:
                 processed_at TEXT NOT NULL,
                 latitude REAL,
                 longitude REAL,
+                address TEXT,
                 media_type TEXT NOT NULL DEFAULT 'image',
                 thumbnail_path TEXT,
                 original_name TEXT,
@@ -97,6 +100,7 @@ def init_db(db_path: str | Path | None = None) -> None:
         additions = {
             "latitude": "REAL",
             "longitude": "REAL",
+            "address": "TEXT",
             "media_type": "TEXT NOT NULL DEFAULT 'image'",
             "thumbnail_path": "TEXT",
             "original_name": "TEXT",
@@ -151,6 +155,7 @@ def insert_image(
     processed_at: str,
     latitude: float | None = None,
     longitude: float | None = None,
+    address: str | None = None,
     media_type: str = "image",
     thumbnail_path: str | None = None,
     db_path: str | Path | None = None,
@@ -171,10 +176,10 @@ def insert_image(
         cursor = connection.execute(
             """INSERT INTO images
                (filename, original_path, processed_path, created_at, processed_at,
-                latitude, longitude, media_type, thumbnail_path, original_name,
+                latitude, longitude, address, media_type, thumbnail_path, original_name,
                 sha256_original, altitude, camera, lens, metadata_json, imported_at,
                 photo_code)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 filename,
                 original_path,
@@ -183,6 +188,7 @@ def insert_image(
                 processed_at,
                 latitude,
                 longitude,
+                address.strip() if address else None,
                 media_type,
                 thumbnail_path,
                 original_name,
@@ -212,6 +218,25 @@ def get_all_images(db_path: str | Path | None = None) -> list[dict[str, Any]]:
     return _rows("SELECT * FROM images ORDER BY created_at DESC, id DESC", (), db_path)
 
 
+def library_summary(db_path: str | Path | None = None) -> dict[str, int | str | None]:
+    """Return whole-library counters in one read-only aggregate query."""
+    connection = get_connection(db_path)
+    try:
+        row = connection.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL
+                               THEN 1 ELSE 0 END) AS gps,
+                      MAX(created_at) AS latest
+               FROM images"""
+        ).fetchone()
+        assert row is not None
+        total = int(row["total"] or 0)
+        gps = int(row["gps"] or 0)
+        return {"total": total, "gps": gps, "without_gps": total - gps, "latest": row["latest"]}
+    finally:
+        connection.close()
+
+
 def query_images(
     *,
     db_path: str | Path | None = None,
@@ -231,9 +256,9 @@ def query_images(
     if search:
         clauses.append(
             "(filename LIKE ? OR original_name LIKE ? OR camera LIKE ? OR lens LIKE ? "
-            "OR photo_code LIKE ?)"
+            "OR photo_code LIKE ? OR address LIKE ?)"
         )
-        params.extend([f"%{search}%"] * 5)
+        params.extend([f"%{search}%"] * 6)
     if favorites:
         clauses.append("favorite = 1")
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -268,6 +293,68 @@ def get_image_by_filename(
 def get_image_by_id(record_id: int, db_path: str | Path | None = None) -> dict[str, Any] | None:
     rows = _rows("SELECT * FROM images WHERE id = ?", (record_id,), db_path)
     return rows[0] if rows else None
+
+
+def update_image_capture(
+    record_id: int,
+    created_at: str,
+    latitude: float | None,
+    longitude: float | None,
+    db_path: str | Path | None = None,
+    *,
+    address: str | None = None,
+) -> dict[str, Any]:
+    """Update editable capture metadata without modifying either media file."""
+    try:
+        datetime.strptime(created_at, "%Y-%m-%d %H:%M:%S")
+    except ValueError as error:
+        raise ValueError("Fecha y hora inválidas") from error
+    if (latitude is None) != (longitude is None):
+        raise ValueError("La latitud y la longitud deben indicarse juntas")
+    if latitude is not None and longitude is not None:
+        if not math.isfinite(latitude) or not -90 <= latitude <= 90:
+            raise ValueError("La latitud debe estar entre -90 y 90")
+        if not math.isfinite(longitude) or not -180 <= longitude <= 180:
+            raise ValueError("La longitud debe estar entre -180 y 180")
+
+    with transaction(db_path) as connection:
+        row = connection.execute(
+            "SELECT metadata_json FROM images WHERE id = ?", (record_id,)
+        ).fetchone()
+        if row is None:
+            raise LookupError("El registro ya no existe")
+        try:
+            parsed = json.loads(row["metadata_json"]) if row["metadata_json"] else {}
+            metadata = parsed if isinstance(parsed, dict) else {}
+        except (json.JSONDecodeError, TypeError):
+            metadata = {}
+        metadata["datetime"] = created_at
+        gps = metadata.setdefault("gps", {})
+        if not isinstance(gps, dict):
+            gps = {}
+            metadata["gps"] = gps
+        gps.update({"lat": latitude, "lon": longitude})
+        gps.pop("dms", None)
+        normalized_address = address.strip() if address else None
+        metadata["address"] = normalized_address
+        connection.execute(
+            """UPDATE images
+               SET created_at = ?, latitude = ?, longitude = ?, address = ?, metadata_json = ?
+               WHERE id = ?""",
+            (
+                created_at,
+                latitude,
+                longitude,
+                normalized_address,
+                json.dumps(metadata, ensure_ascii=False),
+                record_id,
+            ),
+        )
+
+    updated = get_image_by_id(record_id, db_path)
+    if updated is None:  # Defensive: the transaction above owns the row.
+        raise LookupError("No se pudo volver a leer el registro")
+    return updated
 
 
 def get_image_by_code(photo_code: str, db_path: str | Path | None = None) -> dict[str, Any] | None:

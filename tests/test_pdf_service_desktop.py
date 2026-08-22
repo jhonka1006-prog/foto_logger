@@ -4,7 +4,7 @@ import pytest
 from PIL import Image
 from pypdf import PdfReader
 
-from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf
+from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf, generate_pdf_copies
 
 
 def test_all_documented_pdf_densities_have_consistent_grids():
@@ -44,3 +44,19 @@ def test_pdf_names_and_invalid_density_are_validated(tmp_path):
         default_pdf_name("August 2026", 6)
     with pytest.raises(ValueError, match="Densidad inválida"):
         generate_pdf([], tmp_path / "invalid.pdf", per_page=3)
+
+
+def test_pdf_is_archived_and_copied_to_desktop(tmp_path):
+    image = tmp_path / "photo.jpg"
+    Image.new("RGB", (100, 80), "white").save(image)
+    primary, exported, pages = generate_pdf_copies(
+        [{"processed_path": str(image), "media_type": "image"}],
+        tmp_path / "backups" / "pdfs",
+        tmp_path / "Desktop",
+        filename="report.pdf",
+        per_page=1,
+    )
+
+    assert pages == 1
+    assert primary.read_bytes().startswith(b"%PDF")
+    assert exported.read_bytes() == primary.read_bytes()

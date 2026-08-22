@@ -36,9 +36,9 @@ for size in 16 32 128 256 512; do
   double=$((size * 2))
   sips -z "$double" "$double" "$source_png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
-iconutil -c icns "$iconset" -o "$root/resources/FotoLogger.icns"
-if [[ ! -s "$root/resources/FotoLogger.icns" ]]; then
-  echo "iconutil no produjo resources/FotoLogger.icns" >&2
+iconutil -c icns "$iconset" -o "$root/resources/FotoLoggerRounded.icns"
+if [[ ! -s "$root/resources/FotoLoggerRounded.icns" ]]; then
+  echo "iconutil no produjo resources/FotoLoggerRounded.icns" >&2
   exit 1
 fi
-file "$root/resources/FotoLogger.icns"
+file "$root/resources/FotoLoggerRounded.icns"

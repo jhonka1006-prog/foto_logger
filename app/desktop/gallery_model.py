@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QPersistentModelIndex, QSize, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon
 
 
 class GalleryModel(QAbstractListModel):
@@ -13,7 +13,6 @@ class GalleryModel(QAbstractListModel):
         super().__init__()
         self.records = records or []
         self.icon_size = 190
-        self._cache: dict[str, QIcon] = {}
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.records)
@@ -32,26 +31,30 @@ class GalleryModel(QAbstractListModel):
             badge = "  ▶" if record.get("media_type") == "video" else ""
             return f"{name}{badge}\n{date}"
         if role == Qt.ItemDataRole.DecorationRole:
-            path = record.get("thumbnail_path") or record.get("processed_path")
-            if not path:
-                return QIcon()
-            key = f"{path}:{self.icon_size}"
-            if key not in self._cache:
-                pixmap = QPixmap(path)
-                if not pixmap.isNull():
-                    pixmap = pixmap.scaled(
-                        QSize(self.icon_size, self.icon_size),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                self._cache[key] = QIcon(pixmap)
-            return self._cache[key]
+            # GalleryDelegate owns the bounded pixmap cache and paints from
+            # RecordRole. Avoid decoding every image a second time here.
+            return QIcon()
         if role == Qt.ItemDataRole.SizeHintRole:
             return QSize(self.icon_size + 28, self.icon_size + 55)
         if role == self.RecordRole:
             return record
         if role == Qt.ItemDataRole.ToolTipRole:
-            return record.get("original_name") or record.get("filename")
+            name = record.get("original_name") or record.get("filename") or "Sin nombre"
+            details = [str(name)]
+            if record.get("photo_code"):
+                details.append(str(record["photo_code"]))
+            if record.get("created_at"):
+                details.append(str(record["created_at"]))
+            if record.get("address"):
+                details.append(str(record["address"]))
+            latitude, longitude = record.get("latitude"), record.get("longitude")
+            if latitude is not None and longitude is not None:
+                details.append(f"{latitude}, {longitude}")
+            return "\n".join(details)
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            name = record.get("original_name") or record.get("filename") or "Sin nombre"
+            media = "Vídeo" if record.get("media_type") == "video" else "Fotografía"
+            return f"{media}: {name}"
         return None
 
     def set_records(self, records: list[dict[str, Any]]) -> None:
@@ -61,7 +64,6 @@ class GalleryModel(QAbstractListModel):
 
     def set_icon_size(self, size: int) -> None:
         self.icon_size = size
-        self._cache.clear()
         if self.records:
             self.dataChanged.emit(
                 self.index(0),

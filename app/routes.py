@@ -1,7 +1,6 @@
 import io
 import logging
 import re
-import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +18,7 @@ from flask import (
     session,
     url_for,
 )
-from PIL import Image, ImageOps
+from PIL import Image
 
 from app.database import (
     delete_image,
@@ -29,9 +28,9 @@ from app.database import (
     insert_image,
 )
 from app.exporter import export_month
-from app.image_processor import add_timestamp
+from app.image_processor import RAW_EXTENSIONS, add_timestamp, open_image
 from app.metadata import extract_image_metadata, image_datetime, image_gps, open_exif
-from app.pdf_service import PDF_LAYOUTS, generate_pdf
+from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf_copies
 from app.photo_codes import generate_photo_code
 from app.video_processor import (
     VIDEO_EXTS,
@@ -44,7 +43,17 @@ from app.video_processor import (
 bp = Blueprint("main", __name__)
 logger = logging.getLogger(__name__)
 
-_IMAGE_EXTS = {"jpg", "jpeg", "png", "webp", "heic", "heif", "tiff", "tif", "bmp"}
+_IMAGE_EXTS = {
+    "jpg",
+    "jpeg",
+    "png",
+    "webp",
+    "heic",
+    "heif",
+    "tiff",
+    "tif",
+    "bmp",
+} | set(RAW_EXTENSIONS)
 _ALLOWED = _IMAGE_EXTS | VIDEO_EXTS
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 
@@ -55,6 +64,11 @@ def _allowed(filename):
 
 def _is_image_filename(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in _IMAGE_EXTS
+
+
+def _original_directory(media_type: str) -> Path:
+    key = "ORIGINAL_VIDEO_DIR" if media_type == "video" else "ORIGINAL_IMAGE_DIR"
+    return Path(current_app.config[key])
 
 
 def _open_exif(path):
@@ -174,7 +188,8 @@ def upload():
 
     if not valid_files:
         flash(
-            "Formato no permitido. Imágenes: JPG, PNG, WEBP, HEIC, TIFF, BMP. Videos: MP4, MOV, M4V, WEBM."
+            "Formato no permitido. Imágenes: JPG, PNG, WEBP, HEIC, TIFF, BMP y RAW. "
+            "Videos: MP4, MOV, M4V y WEBM."
         )
         return redirect(url_for("main.upload"))
 
@@ -182,13 +197,14 @@ def upload():
         nombres = ", ".join(f.filename for f in invalid_files)
         flash(f"Archivos ignorados por formato no permitido: {nombres}")
 
-    orig_dir = Path(current_app.config["ORIGINAL_DIR"])
     pending = []
 
     for file in valid_files:
         ext = file.filename.rsplit(".", 1)[1].lower()
         now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         name = f"{now_ts.replace(':', '-').replace(' ', '_')}_{uuid.uuid4().hex[:8]}.{ext}"
+        media_type = "video" if is_video(file.filename) else "image"
+        orig_dir = _original_directory(media_type)
         orig_path = orig_dir / name
         try:
             file.save(str(orig_path))
@@ -197,7 +213,6 @@ def upload():
             flash(f"Error al guardar {file.filename}.")
             continue
 
-        media_type = "video" if is_video(file.filename) else "image"
         if media_type == "video":
             meta = extract_video_metadata(str(orig_path))
             ts = meta.get("datetime") or now_ts
@@ -247,7 +262,6 @@ def upload_confirm():
     longitudes = request.form.getlist("longitude")
 
     proc_dir = Path(current_app.config["PROCESSED_DIR"])
-    orig_dir = Path(current_app.config["ORIGINAL_DIR"])
     db_path = current_app.config["DB_PATH"]
 
     processed_count = 0
@@ -255,6 +269,7 @@ def upload_confirm():
         name = item["filename"]
         ts = item["ts"]
         media_type = item.get("media_type", "image")
+        orig_dir = _original_directory(media_type)
 
         lat_str = latitudes[i].strip() if i < len(latitudes) else ""
         lon_str = longitudes[i].strip() if i < len(longitudes) else ""
@@ -350,15 +365,18 @@ def serve_image(filename):
 @bp.route("/thumb/<filename>")
 def thumb(filename):
     """Sirve un thumbnail JPEG de la imagen original (con orientación EXIF corregida)."""
-    orig_dir = Path(current_app.config["ORIGINAL_DIR"])
-    path = orig_dir / filename
-    if not path.exists():
-        path = Path(current_app.config["PROCESSED_DIR"]) / filename
-    if not path.exists():
+    candidates = (
+        Path(current_app.config["ORIGINAL_IMAGE_DIR"]) / filename,
+        Path(current_app.config["ORIGINAL_VIDEO_DIR"]) / filename,
+        Path(current_app.config["ORIGINAL_DIR"]) / filename,
+        Path(current_app.config["PROCESSED_DIR"]) / filename,
+    )
+    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if path is None:
         return "", 404
     try:
-        img = ImageOps.exif_transpose(Image.open(str(path)))
-        img.thumbnail((800, 800), Image.LANCZOS)
+        img = open_image(path)
+        img.thumbnail((800, 800), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
         img.convert("RGB").save(buf, format="JPEG", quality=85)
         buf.seek(0)
@@ -386,10 +404,13 @@ def delete(filename):
 
     img = get_image_by_filename(filename, db_path=db_path)
     if img:
-        Path(img["original_path"]).unlink(missing_ok=True)
-        Path(img["processed_path"]).unlink(missing_ok=True)
-        delete_image(filename, db_path=db_path)
-        _trigger_backup()
+        service = current_app.extensions.get("foto_logger_media_service")
+        if service is not None and img.get("id") is not None:
+            service.delete_record(int(img["id"]), trash=not current_app.testing)
+        else:
+            Path(img["original_path"]).unlink(missing_ok=True)
+            Path(img["processed_path"]).unlink(missing_ok=True)
+            delete_image(filename, db_path=db_path)
 
     return redirect(url_for("main.gallery"))
 
@@ -405,6 +426,8 @@ def _trigger_backup():
             processed_dir=current_app.config["PROCESSED_DIR"],
             backup_dir=current_app.config["BACKUP_DIR"],
             keep=current_app.config.get("BACKUP_KEEP", 7),
+            originals_dir=current_app.config["ORIGINAL_DIR"],
+            thumbnails_dir=current_app.config["THUMBNAIL_DIR"],
         )
     except Exception as exc:
         logger.warning("No se pudo disparar backup: %s", exc)
@@ -415,11 +438,11 @@ def pdf_export(year_month):
     if not _MONTH_RE.match(year_month):
         return jsonify({"error": f"Formato inválido: '{year_month}'. Use YYYY-MM."}), 400
 
-    # Fotos por página (1, 2, 4, 6 o 9). Default 6 para no romper enlaces antiguos.
+    # Default 6 preserves old links, but an explicitly invalid value is rejected.
     try:
         per_page = int(request.args.get("per_page", 6))
     except (TypeError, ValueError):
-        per_page = 6
+        return jsonify({"error": "Fotos por página debe ser un número válido."}), 400
     if per_page not in PDF_LAYOUTS:
         return jsonify(
             {"error": f"per_page inválido: {per_page}. Opciones: {sorted(PDF_LAYOUTS)}."}
@@ -432,21 +455,23 @@ def pdf_export(year_month):
         return jsonify({"error": f"No hay imágenes para {year_month}."}), 404
 
     try:
-        with tempfile.TemporaryDirectory(prefix="foto-logger-pdf-") as temporary:
-            generated, _pages = generate_pdf(
-                images_data,
-                Path(temporary) / "export.pdf",
-                per_page=per_page,
-            )
-            buf = io.BytesIO(generated.read_bytes())
+        filename = default_pdf_name(year_month, per_page)
+        generated, _desktop, _pages = generate_pdf_copies(
+            images_data,
+            current_app.config["PDF_DIR"],
+            current_app.config["DESKTOP_EXPORT_DIR"],
+            filename=filename,
+            per_page=per_page,
+        )
+        buf = io.BytesIO(generated.read_bytes())
     except ValueError:
-        return jsonify({"error": "No se pudieron cargar las imágenes del mes."}), 500
+        return jsonify({"error": "No hay fotografías disponibles para generar el PDF."}), 422
 
     return send_file(
         buf,
         mimetype="application/pdf",
         as_attachment=True,
-        download_name=f"foto_logger_{year_month}_{per_page}pp.pdf",
+        download_name=default_pdf_name(year_month, per_page),
     )
 
 
@@ -502,24 +527,32 @@ def mobile_upload():
     if not valid_files:
         return render_template("mobile.html", error="No se seleccionó ninguna imagen válida.")
 
-    orig_dir = Path(current_app.config["ORIGINAL_DIR"])
     pending = []
     for file in valid_files:
         ext = file.filename.rsplit(".", 1)[1].lower()
         now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         name = f"{now_ts.replace(':', '-').replace(' ', '_')}_{uuid.uuid4().hex[:8]}.{ext}"
+        media_type = "video" if is_video(file.filename) else "image"
+        orig_dir = _original_directory(media_type)
         orig_path = orig_dir / name
         try:
             file.save(str(orig_path))
         except Exception as exc:
             logger.error("Error guardando %s: %s", file.filename, exc)
             continue
-        ts = _parse_datetime_exif(str(orig_path)) or now_ts
-        lat, lon = _parse_gps_exif(str(orig_path))
+        if media_type == "video":
+            metadata = extract_video_metadata(orig_path)
+            ts = metadata.get("datetime") or now_ts
+            lat = metadata["gps"]["lat"]
+            lon = metadata["gps"]["lon"]
+        else:
+            ts = _parse_datetime_exif(str(orig_path)) or now_ts
+            lat, lon = _parse_gps_exif(str(orig_path))
         pending.append(
             {
                 "filename": name,
                 "original_name": file.filename,
+                "media_type": media_type,
                 "ts": ts,
                 "lat": lat,
                 "lon": lon,
@@ -578,23 +611,40 @@ def mobile_confirm():
     except ValueError:
         pass
 
-    orig_dir = Path(current_app.config["ORIGINAL_DIR"])
     proc_dir = Path(current_app.config["PROCESSED_DIR"])
     db_path = current_app.config["DB_PATH"]
 
     processed = 0
     for item in pending:
         name, ts = item["filename"], item["ts"]
-        proc_name = name.rsplit(".", 1)[0] + ".jpg"
+        media_type = item.get("media_type", "image")
+        orig_dir = _original_directory(media_type)
+        proc_name = name.rsplit(".", 1)[0] + (".mp4" if media_type == "video" else ".jpg")
         try:
-            add_timestamp(
-                str(orig_dir / name),
-                str(proc_dir / proc_name),
-                timestamp=ts,
-                latitude=latitude,
-                longitude=longitude,
-                photo_code=item["photo_code"],
-            )
+            thumbnail_path = None
+            if media_type == "video":
+                process_video(
+                    orig_dir / name,
+                    proc_dir / proc_name,
+                    timestamp=ts,
+                    latitude=latitude,
+                    longitude=longitude,
+                    photo_code=item["photo_code"],
+                )
+                thumbnail = Path(current_app.config["THUMBNAIL_DIR"]) / (
+                    name.rsplit(".", 1)[0] + ".jpg"
+                )
+                generate_thumbnail(proc_dir / proc_name, thumbnail)
+                thumbnail_path = str(thumbnail)
+            else:
+                add_timestamp(
+                    str(orig_dir / name),
+                    str(proc_dir / proc_name),
+                    timestamp=ts,
+                    latitude=latitude,
+                    longitude=longitude,
+                    photo_code=item["photo_code"],
+                )
             insert_image(
                 filename=proc_name,
                 original_path=str(orig_dir / name),
@@ -603,6 +653,8 @@ def mobile_confirm():
                 processed_at=ts,
                 latitude=latitude,
                 longitude=longitude,
+                media_type=media_type,
+                thumbnail_path=thumbnail_path,
                 db_path=db_path,
                 photo_code=item["photo_code"],
             )
@@ -611,6 +663,8 @@ def mobile_confirm():
             logger.error("Error procesando %s: %s", name, exc)
             Path(orig_dir / name).unlink(missing_ok=True)
 
+    if processed:
+        _trigger_backup()
     return render_template(
         "mobile.html",
         success=f"✓ {processed} foto{'s' if processed != 1 else ''} guardada{'s' if processed != 1 else ''}.",

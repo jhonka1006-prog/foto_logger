@@ -34,7 +34,7 @@ def test_migration_is_copy_only_hash_verified_and_idempotent(tmp_path):
     assert first.database_copied is True
     assert second.copied_files == 0
     assert second.database_copied is False
-    assert sha256_file(paths.originals / "nested" / "photo.jpg") == sha256_file(original)
+    assert sha256_file(paths.original_images / "nested" / "photo.jpg") == sha256_file(original)
     assert sha256_file(paths.processed / "photo.jpg") == sha256_file(processed)
     assert {
         item.relative_to(legacy): (sha256_file(item), item.stat().st_size)

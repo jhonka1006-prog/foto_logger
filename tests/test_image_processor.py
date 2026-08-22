@@ -111,3 +111,29 @@ def test_overlay_places_code_upper_left_and_coordinates_lower_right(tmp_path, mo
     assert coords_call[1][0] > 1600 / 2 and coords_call[1][1] > 900 / 2
     assert coords_call[2] == "rd"
     assert destination.is_file()
+
+
+def test_address_is_drawn_immediately_above_coordinates(tmp_path, monkeypatch):
+    source = tmp_path / "input.jpg"
+    destination = tmp_path / "output.jpg"
+    make_test_image(source, size=(1600, 900))
+    calls = []
+    real_draw_label = image_processor._draw_label
+
+    def capture_label(draw, text, anchor_xy, font, **kwargs):
+        calls.append((text, anchor_xy))
+        return real_draw_label(draw, text, anchor_xy, font, **kwargs)
+
+    monkeypatch.setattr(image_processor, "_draw_label", capture_label)
+    add_timestamp(
+        source,
+        destination,
+        latitude=6.2104,
+        longitude=-75.5715,
+        address="Parque de El Poblado, Medellín",
+    )
+
+    address = next(call for call in calls if call[0].startswith("Parque"))
+    coordinates = next(call for call in calls if call[0].startswith("6°"))
+    assert address[1][0] == coordinates[1][0]
+    assert address[1][1] < coordinates[1][1]

@@ -52,7 +52,15 @@ class AppPaths:
 
     @property
     def originals(self) -> Path:
-        return self.root / "originals"
+        return self.backup_root / "originales"
+
+    @property
+    def original_images(self) -> Path:
+        return self.originals / "imagenes"
+
+    @property
+    def original_videos(self) -> Path:
+        return self.originals / "videos"
 
     @property
     def processed(self) -> Path:
@@ -67,8 +75,25 @@ class AppPaths:
         return self.root / "exports"
 
     @property
-    def backups(self) -> Path:
+    def backup_root(self) -> Path:
         return self.root / "backups"
+
+    @property
+    def backups(self) -> Path:
+        """Rotating database/media snapshots, separate from primary originals."""
+        return self.backup_root / "snapshots"
+
+    @property
+    def pdfs(self) -> Path:
+        return self.backup_root / "pdfs"
+
+    @property
+    def desktop(self) -> Path:
+        default_macos_root = Path.home() / "Library" / "Application Support" / APP_NAME
+        if self.root == default_macos_root:
+            return Path.home() / "Desktop"
+        # Sandboxed/test data roots never spill artifacts onto the user's real Desktop.
+        return self.root / "desktop-exports"
 
     @property
     def config(self) -> Path:
@@ -83,10 +108,14 @@ class AppPaths:
             self.root,
             self.database_dir,
             self.originals,
+            self.original_images,
+            self.original_videos,
             self.processed,
             self.thumbnails,
             self.exports,
+            self.backup_root,
             self.backups,
+            self.pdfs,
             self.logs,
             self.config,
         ):
@@ -97,10 +126,14 @@ class AppPaths:
         return {
             "DB_PATH": str(self.database),
             "ORIGINAL_DIR": str(self.originals),
+            "ORIGINAL_IMAGE_DIR": str(self.original_images),
+            "ORIGINAL_VIDEO_DIR": str(self.original_videos),
             "PROCESSED_DIR": str(self.processed),
             "THUMBNAIL_DIR": str(self.thumbnails),
             "EXPORT_DIR": str(self.exports),
             "BACKUP_DIR": str(self.backups),
+            "PDF_DIR": str(self.pdfs),
+            "DESKTOP_EXPORT_DIR": str(self.desktop),
         }
 
     def is_outside_bundle(self, executable: str | Path) -> bool:

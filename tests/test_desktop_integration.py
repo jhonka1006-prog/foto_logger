@@ -143,7 +143,9 @@ def test_restore_backup_restores_database_and_every_media_tree(tmp_path: Path) -
     restored = get_image_by_id(record_id, paths.database)
     assert restored is not None
     assert restored["original_name"] == "snapshot-photo.jpg"
-    assert original.read_bytes() == b"original-at-snapshot"
+    restored_original = Path(restored["original_path"])
+    assert restored_original.parent == paths.original_images
+    assert restored_original.read_bytes() == b"original-at-snapshot"
     assert processed.read_bytes() == b"processed-at-snapshot"
     assert thumbnail.read_bytes() == b"thumbnail-at-snapshot"
     assert not extra_after_snapshot.exists()
@@ -190,7 +192,7 @@ def test_migration_rewrites_valid_images_table_away_from_legacy_paths(
     new_original = Path(migrated["original_path"])
     new_processed = Path(migrated["processed_path"])
     new_thumbnail = Path(migrated["thumbnail_path"])
-    assert new_original == destination.originals / "nested" / "photo.jpg"
+    assert new_original == destination.original_images / "nested" / "photo.jpg"
     assert new_processed == destination.processed / "photo.jpg"
     assert new_thumbnail == destination.thumbnails / "thumb.jpg"
     for migrated_path in (new_original, new_processed, new_thumbnail):

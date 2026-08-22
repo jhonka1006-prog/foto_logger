@@ -1,5 +1,60 @@
 # Changelog
 
+## v1.6.0 — 2026-08-22
+
+- Soporte RAW para DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF y SRW mediante LibRaw.
+- Preservación SHA-256 del RAW original, revelado JPEG sRGB y metadata EXIF ampliada.
+- Pipeline de vídeo atómico con rotación, clips sin audio, streams extraños y errores acotados.
+- Telegram admite fotos, documentos RAW y vídeos con límites, backoff y cierre limpio.
+- Dirección editable y geocodificada, visible encima de las coordenadas en fotos y vídeos.
+- Originales separados en `backups/originales`, PDFs archivados y copiados al Escritorio.
+- Migración y restauración compatibles con layouts anteriores; un snapshot por lote importado.
+
+## v1.4.0 — 2026-08-22
+
+- Menú persistente de Telegram para cargar fotos, consultar registros y pedir ayuda.
+- Reporte general PDF del mes vigente o de uno de los ocho meses más recientes.
+- Nuevo endpoint autenticado `GET /api/v1/reports/monthly` para integraciones.
+- Comandos del bot registrados en Telegram y filtrado de errores para proteger el token.
+
+## v1.3.1 — 2026-08-22
+
+- Telegram se ejecuta solo mientras Foto Logger está abierto.
+- Interruptor de Telegram en Configuración → Integraciones.
+- Eliminado el LaunchAgent permanente y su consumo continuo.
+
+## v1.3.0 — 2026-08-22
+
+- Servicio persistente de Telegram con secretos en el Llavero de macOS.
+- Chat autorizado, comandos `/start`, `/help`, `/recent` e importación de fotos.
+- API auxiliar enlazada únicamente a localhost para el adaptador.
+
+## v1.2.2 — 2026-08-22
+
+- Evita que Qt sustituya el icono redondeado del Dock por el PNG web cuadrado.
+
+## v1.2.1 — 2026-08-22
+
+- Invalida la caché antigua del Dock usando un recurso de icono redondeado nuevo.
+
+## v1.2.0 — 2026-08-22
+
+- API local autenticada configurable desde la aplicación.
+- Credenciales copiables para bots y automatizaciones.
+- Consulta, subida, descarga y corrección remota de fecha/coordenadas.
+- Adaptador de ejemplo para Telegram mediante long polling.
+
+## v1.1.1 — 2026-08-22
+
+- Icono de macOS con silueta exterior redondeada y esquinas transparentes.
+
+## v1.1.0 — 2026-08-22
+
+- Edición validada de fecha, hora, latitud y longitud desde la vista previa.
+- Actualización inmediata de la galería, filtros mensuales y contadores GPS.
+- Corrección de coordenadas con punto o coma decimal y opción para quitar la ubicación.
+- Los originales y el código estable del elemento permanecen intactos.
+
 ## v0.2 — 2026-05-06
 
 Funcionalidades de ubicación GPS y eliminación de imágenes.

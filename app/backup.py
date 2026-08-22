@@ -43,6 +43,7 @@ import tempfile
 import threading
 import uuid
 from datetime import datetime
+from filecmp import cmp
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -88,11 +89,15 @@ def backup_data_async(
     processed_dir: str | Path,
     backup_dir: str | Path,
     keep: int = 7,
+    *,
+    originals_dir: str | Path | None = None,
+    thumbnails_dir: str | Path | None = None,
 ) -> threading.Thread:
     """Versión async: lanza un hilo daemon. Devuelve el Thread por si se quiere join() en tests."""
     t = threading.Thread(
         target=backup_data,
         args=(db_path, processed_dir, backup_dir, keep),
+        kwargs={"originals_dir": originals_dir, "thumbnails_dir": thumbnails_dir},
         name="foto_logger-backup",
         daemon=True,
     )
@@ -260,6 +265,14 @@ def restore_backup(
             source = staging / name
             if source.is_dir() and destination is not None:
                 _replace_directory(source, destination)
+        # Old snapshots stored originals flat and their database rows pointed
+        # at the pre-1.5 root/originals directory. Normalize both immediately
+        # so a restore is usable without restarting the application.
+        if originals_dir is not None:
+            _normalize_original_layout(target_db, Path(originals_dir))
+        from app.database import init_db
+
+        init_db(target_db)
         return safety
     finally:
         if temporary_db is not None:
@@ -289,3 +302,37 @@ def _replace_directory(source: Path, destination: Path) -> None:
             shutil.rmtree(prepared, ignore_errors=True)
         if previous.exists() and destination.exists():
             shutil.rmtree(previous, ignore_errors=True)
+
+
+def _normalize_original_layout(database: Path, originals: Path) -> None:
+    image_dir = originals / "imagenes"
+    video_dir = originals / "videos"
+    image_dir.mkdir(parents=True, exist_ok=True)
+    video_dir.mkdir(parents=True, exist_ok=True)
+    video_suffixes = {".mp4", ".mov", ".m4v", ".webm"}
+    moved: dict[str, str] = {}
+    for source in list(originals.iterdir()):
+        if not source.is_file() or source.is_symlink():
+            continue
+        destination = (
+            video_dir if source.suffix.lower() in video_suffixes else image_dir
+        ) / source.name
+        if destination.exists():
+            if not cmp(destination, source, shallow=False):
+                raise ValueError(f"El backup contiene originales duplicados: {source.name}")
+            source.unlink()
+        else:
+            os.replace(source, destination)
+        moved[source.name] = str(destination)
+    if not moved:
+        return
+    with sqlite3.connect(database) as connection:
+        rows = connection.execute("SELECT id, original_path FROM images").fetchall()
+        for record_id, old_path in rows:
+            replacement = moved.get(Path(str(old_path)).name)
+            if replacement:
+                connection.execute(
+                    "UPDATE images SET original_path = ? WHERE id = ?",
+                    (replacement, record_id),
+                )
+        connection.commit()

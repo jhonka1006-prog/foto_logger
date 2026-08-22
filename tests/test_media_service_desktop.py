@@ -51,6 +51,6 @@ def test_import_rejects_corrupt_image_without_leaving_library_artifacts(tmp_path
     else:
         raise AssertionError("A corrupt JPG must not become an import candidate")
 
-    assert not list(paths.originals.iterdir())
+    assert not [item for item in paths.originals.rglob("*") if item.is_file()]
     assert not list(paths.processed.iterdir())
     assert not list(paths.thumbnails.iterdir())

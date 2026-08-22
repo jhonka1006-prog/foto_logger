@@ -411,7 +411,7 @@ body::before {
 
 .frame {
   position: relative;
-  aspect-ratio: 4 / 3;
+  align-self: start;
   border-radius: 10px;
   overflow: hidden;
   background: var(--paper-deep);
@@ -422,7 +422,7 @@ body::before {
 }
 .frame:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
 .frame img {
-  width: 100%; height: 100%; object-fit: cover; display: block;
+  width: 100%; height: auto; object-fit: contain; display: block;
   transition: transform 400ms cubic-bezier(.2,.8,.2,1);
 }
 .frame:hover img { transform: scale(1.02); }
@@ -562,16 +562,17 @@ body::before {
   font-family: var(--ff-mono);
 }
 .cal-head {
-  display: flex; align-items: center; justify-content: space-between;
+  display: grid; grid-template-columns: 36px 1fr 36px; align-items: center;
   margin-bottom: 12px;
 }
 .cal-title {
   font-family: var(--ff-display);
   font-size: 18px;
   letter-spacing: -0.01em;
+  text-align: center;
 }
-.cal-nav {
-  display: flex; gap: 4px;
+.cal-step.iconbtn {
+  width: 36px; height: 36px; padding: 0;
 }
 .cal-dow {
   font-family: var(--ff-mono);
@@ -1414,7 +1415,6 @@ body.is-nav-open .nav-burger .b-bar::after  { top: 0; transform: rotate(-45deg);
   /* Galería 1 col más cómoda y respirada */
   .gallery { gap: 16px; padding: 6px 0 40px; }
   .frame {
-    aspect-ratio: 4 / 3;
     border-radius: 14px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.05), 0 6px 18px rgba(0,0,0,0.08);
   }

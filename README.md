@@ -9,22 +9,24 @@ La aplicación nativa comparte la misma identidad visual cálida y editorial del
 frontend web: papel marfil, acento terracota, tipografía serif, filtros en
 cápsulas, cuadrícula fotográfica y panel mensual de exportación.
 
-La versión actual del bundle es **1.0.0**, con identificador
+La versión actual del bundle es **1.6.0**, con identificador
 `com.jhonkarly.fotologger`, destino mínimo **macOS 13** y empaquetado **arm64**.
 
 ## Funciones principales
 
 - Importación por selector, arrastrar y soltar o archivos pasados al ejecutable.
-- Fotos JPG/JPEG, PNG, WebP, HEIC/HEIF, TIFF y BMP.
+- Fotos JPG/JPEG, PNG, WebP, HEIC/HEIF, TIFF, BMP y RAW
+  (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF y SRW).
 - Vídeos MP4, MOV, M4V y WebM mediante FFmpeg y ffprobe incluidos en el bundle.
 - Lectura de fecha, GPS, altitud, cámara y lente cuando el archivo los contiene.
-- Confirmación y corrección de fecha y coordenadas antes de importar.
+- Confirmación y corrección de fecha, dirección y coordenadas antes de importar.
 - Preservación verificable del original mediante SHA-256.
-- Derivados JPEG/MP4 con fecha y coordenadas impresas y miniaturas separadas.
+- Derivados JPEG/MP4 con fecha, dirección y coordenadas impresas y miniaturas separadas.
 - Galería con búsqueda, orden, vistas por fecha y tipo, previsualización y metadata.
 - Exportación de archivos y PDF mensual con 1, 2, 4, 6, 9, 12, 16, 20, 25 o
   30 fotos por página.
-- Backups con rotación y restauración protegida por un snapshot previo.
+- Originales primarios bajo `backups/originales`, snapshots rotativos y restauración
+  protegida por un snapshot previo.
 - Eliminación a la Papelera de macOS.
 - Acceso Flask desde la red local, desactivado por defecto y habilitado únicamente
   tras una confirmación explícita.
@@ -80,11 +82,14 @@ La app no escribe dentro de `Foto Logger.app`. En macOS utiliza:
 ```text
 ~/Library/Application Support/Foto Logger/
 ├── database/foto_logger.db
-├── originals/
 ├── processed/
 ├── thumbnails/
 ├── exports/
 ├── backups/
+│   ├── originales/imagenes/
+│   ├── originales/videos/
+│   ├── pdfs/
+│   └── snapshots/
 └── config/settings.json
 
 ~/Library/Logs/Foto Logger/
@@ -134,7 +139,7 @@ Para crear una imagen instalable:
 ./scripts/create_dmg.sh "dist/Foto Logger.app"
 ```
 
-El resultado usa el nombre `dist/Foto-Logger-1.0.0-arm64.dmg`. Si ya existe,
+El resultado usa el nombre `dist/Foto-Logger-1.6.0-arm64.dmg`. Si ya existe,
 añade `--force` para reemplazarlo.
 
 ### Firma y notarización
@@ -148,7 +153,7 @@ export MACOS_SIGN_IDENTITY="Developer ID Application: Nombre (TEAMID)"
 
 xcrun notarytool store-credentials foto-logger-notary
 export MACOS_NOTARY_PROFILE="foto-logger-notary"
-./scripts/notarize_macos.sh "dist/Foto-Logger-1.0.0-arm64.dmg"
+./scripts/notarize_macos.sh "dist/Foto-Logger-1.6.0-arm64.dmg"
 ```
 
 Sin esas credenciales solo puede validarse una build local; no se debe presentar
@@ -181,7 +186,8 @@ python -m app.main
 Esto escucha en `0.0.0.0:5000`. La app de escritorio solo inicia ese servidor
 cuando se activa **Compartir → API y acceso desde red local** y se confirma la
 advertencia; al cerrar la app, lo detiene. La API v1 vive en `/api/v1` e incluye
-galería, subida múltiple, consulta por código y descarga de archivos.
+galería, subida múltiple, consulta por código, descarga y corrección remota de
+fecha/coordenadas. La ventana de conexión muestra la URL y el token Bearer.
 
 El servidor LAN no implementa TLS. La API puede protegerse definiendo
 `FOTO_LOGGER_API_TOKEN`, que exige un token Bearer en todas sus rutas. Úsalo
@@ -198,6 +204,7 @@ contrato y ejemplos de integración.
 - [`docs/MACOS_DEVELOPMENT.md`](docs/MACOS_DEVELOPMENT.md): entorno, pruebas,
   build, DMG, firma y notarización.
 - [`docs/API.md`](docs/API.md): API local v1, autenticación y ejemplos de uso.
+- [`docs/TELEGRAM.md`](docs/TELEGRAM.md): conexión de un bot por long polling.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md): avisos de terceros.
 
 ## Estado de verificación

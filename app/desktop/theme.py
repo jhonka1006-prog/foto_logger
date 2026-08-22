@@ -110,6 +110,7 @@ def desktop_stylesheet(theme: str) -> str:
         font-size: 13px;
     }}
     QPushButton#navButton:hover {{ background: {p.paper_tint}; color: {p.ink}; }}
+    QPushButton#navButton:focus {{ border-color: {p.accent}; }}
     QPushButton#navButton:checked {{
         background: {p.paper_deep};
         border-color: {p.line};
@@ -160,6 +161,7 @@ def desktop_stylesheet(theme: str) -> str:
         font-size: 12px;
     }}
     QPushButton#filterChip:hover {{ background: {p.paper_tint}; color: {p.ink}; }}
+    QPushButton#filterChip:focus {{ border-color: {p.accent}; }}
     QPushButton#filterChip:checked {{ background: {p.ink}; color: {p.paper}; }}
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
         min-height: 36px;
@@ -212,6 +214,7 @@ def desktop_stylesheet(theme: str) -> str:
         background: {p.accent_soft};
         border-color: {p.accent};
     }}
+    QFrame#uploadDropZone:focus {{ border-color: {p.accent}; }}
     QLabel#dropZoneIcon {{
         min-width: 54px; max-width: 54px;
         min-height: 54px; max-height: 54px;
@@ -258,6 +261,8 @@ def desktop_stylesheet(theme: str) -> str:
         outline: none;
         padding: 0;
     }}
+    QScrollArea#sidebarScroll, QWidget#sidebarContent,
+    QScrollArea#sidebarScroll > QWidget > QWidget {{ background: transparent; }}
     QListView#galleryView::item {{ background: transparent; border: none; }}
     QTextEdit, QTableWidget, QListWidget, QTabWidget::pane {{
         background: {p.card};
@@ -285,6 +290,9 @@ def desktop_stylesheet(theme: str) -> str:
         color: {p.ink};
     }}
     QPushButton:hover {{ background: {p.paper_tint}; }}
+    QPushButton:focus {{ border-color: {p.accent}; }}
+    QPushButton:pressed {{ background: {p.paper_deep}; }}
+    QPushButton:disabled {{ color: {p.ink_faint}; border-color: {p.line}; }}
     QTabBar::tab {{
         padding: 8px 13px;
         background: transparent;
@@ -300,6 +308,22 @@ def desktop_stylesheet(theme: str) -> str:
         text-align: center;
     }}
     QProgressBar::chunk {{ background: {p.accent}; border-radius: 4px; }}
+    QScrollBar:vertical {{
+        width: 10px; margin: 2px; border: 0; background: transparent;
+    }}
+    QScrollBar::handle:vertical {{
+        min-height: 32px; border-radius: 3px; background: {p.line_strong};
+    }}
+    QScrollBar::handle:vertical:hover {{ background: {p.ink_mute}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; border: 0; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+    QScrollBar:horizontal {{
+        height: 10px; margin: 2px; border: 0; background: transparent;
+    }}
+    QScrollBar::handle:horizontal {{
+        min-width: 32px; border-radius: 3px; background: {p.line_strong};
+    }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; border: 0; }}
     QStatusBar {{ background: {p.paper}; color: {p.ink_mute}; border-top: 1px solid {p.line}; }}
     QDockWidget {{ color: {p.ink}; }}
     QMenu {{ background: {p.card}; color: {p.ink}; border: 1px solid {p.line}; padding: 6px; }}
@@ -307,9 +331,22 @@ def desktop_stylesheet(theme: str) -> str:
     QMenu::item:selected {{ background: {p.accent_soft}; color: {p.accent_ink}; }}
     QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {p.card}; }}
     QCalendarWidget QToolButton {{
-        border: 0; background: transparent; color: {p.ink};
+        border: 1px solid transparent; background: transparent; color: {p.ink};
         font-family: Georgia; font-size: 17px;
     }}
+    QCalendarWidget QToolButton#qt_calendar_prevmonth,
+    QCalendarWidget QToolButton#qt_calendar_nextmonth {{
+        min-width: 34px; max-width: 34px;
+        min-height: 34px; max-height: 34px;
+        padding: 0; border-radius: 17px;
+    }}
+    QCalendarWidget QToolButton#qt_calendar_prevmonth:hover,
+    QCalendarWidget QToolButton#qt_calendar_nextmonth:hover {{ background: {p.paper_tint}; }}
+    QCalendarWidget QToolButton#qt_calendar_prevmonth:pressed,
+    QCalendarWidget QToolButton#qt_calendar_nextmonth:pressed {{ background: {p.paper_deep}; }}
+    QCalendarWidget QToolButton#qt_calendar_prevmonth:focus,
+    QCalendarWidget QToolButton#qt_calendar_nextmonth:focus {{ border-color: {p.accent}; }}
+    QCalendarWidget QToolButton::menu-indicator {{ image: none; width: 0; height: 0; }}
     QCalendarWidget QAbstractItemView {{
         background: {p.card}; color: {p.ink_soft}; border: 0;
         selection-background-color: {p.ink}; selection-color: {p.paper};

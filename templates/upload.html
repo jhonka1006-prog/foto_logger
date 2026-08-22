@@ -61,7 +61,7 @@
 
   <form method="POST" enctype="multipart/form-data" id="upload-form">
     <input id="file-input" type="file" name="image"
-           accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp,.mp4,.mov,.m4v,.webm"
+           accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef,.srw,.mp4,.mov,.m4v,.webm"
            multiple style="display:none" onchange="onFilePick(this.files)">
 
     <div class="dropzone" id="dropzone"
@@ -75,7 +75,7 @@
       <h2>Arrastra fotos aquí o <em style="color:var(--accent-ink);font-style:italic">elige</em> del disco</h2>
       <p>Soportamos formatos comunes y los pesados — heic y tiff entre ellos.</p>
       <div class="formats">
-        <span>JPG</span><span>PNG</span><span>WEBP</span><span>HEIC</span><span>TIFF</span><span>BMP</span>
+        <span>JPG</span><span>PNG</span><span>WEBP</span><span>HEIC</span><span>TIFF</span><span>BMP</span><span>RAW</span>
         <span style="background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-soft)">MP4</span>
         <span style="background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-soft)">MOV</span>
       </div>

@@ -50,6 +50,31 @@ def test_upload_jpeg_redirige_a_confirm(client):
     assert "confirm" in resp.headers["Location"]
 
 
+def test_web_raw_is_accepted_and_stored_in_primary_image_backup(client, app, monkeypatch):
+    response = client.post(
+        "/upload",
+        data={"image": (io.BytesIO(b"synthetic dng"), "capture.dng")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 302
+
+    def fake_process(_source, destination, **_kwargs):
+        Path(destination).write_bytes(b"processed jpeg")
+
+    monkeypatch.setattr("app.routes.add_timestamp", fake_process)
+    confirmed = client.post(
+        "/upload/confirm",
+        data={"latitude": "", "longitude": ""},
+    )
+
+    assert confirmed.status_code == 302
+    from app.database import get_all_images
+
+    record = get_all_images(app.config["DB_PATH"])[0]
+    assert Path(record["original_path"]).parent == Path(app.config["ORIGINAL_IMAGE_DIR"])
+    assert Path(record["original_path"]).suffix == ".dng"
+
+
 def test_upload_confirm_get_devuelve_200(client):
     data = {"image": (make_jpeg_bytes(), "foto.jpg")}
     client.post("/upload", data=data, content_type="multipart/form-data")
@@ -87,6 +112,10 @@ def test_gallery_vacia_devuelve_200(client):
     resp = client.get("/gallery")
     assert resp.status_code == 200
     assert b"No hay" in resp.data
+    assert b'aria-label="Mes anterior"' in resp.data
+    assert b'aria-label="Mes siguiente"' in resp.data
+    assert b"&#8249;" not in resp.data
+    assert b"&#8250;" not in resp.data
 
 
 def test_gallery_muestra_codigo_arriba_y_coordenadas_a_la_derecha(client, app):
@@ -130,6 +159,12 @@ def test_export_formato_invalido_devuelve_400(client):
     assert resp.status_code == 400
     data = resp.get_json()
     assert "error" in data
+
+
+def test_pdf_rechaza_densidad_no_numerica(client):
+    resp = client.get("/pdf/2026-08?per_page=muchas")
+    assert resp.status_code == 400
+    assert "número válido" in resp.get_json()["error"]
 
 
 def test_delete_elimina_registro_db(client, app):
@@ -459,6 +494,31 @@ def test_mobile_confirm_post_procesa_y_redirige(client, app):
     rows = get_all_images(db_path=app.config["DB_PATH"])
     assert len(rows) == 1
     assert abs(rows[0]["latitude"] - 6.259444) < 0.001
+
+
+def test_mobile_video_creates_mp4_and_thumbnail(client, app):
+    from app.database import get_all_images
+
+    video = (Path(__file__).parent / "fixtures" / "short.mp4").read_bytes()
+    uploaded = client.post(
+        "/mobile/upload",
+        data={"image": (io.BytesIO(video), "clip.mov")},
+        content_type="multipart/form-data",
+    )
+    assert uploaded.status_code == 302
+
+    response = client.post(
+        "/mobile/confirm",
+        data={"location": "", "latitude": "", "longitude": ""},
+    )
+
+    assert response.status_code == 200
+    record = get_all_images(app.config["DB_PATH"])[0]
+    assert record["media_type"] == "video"
+    assert Path(record["original_path"]).parent == Path(app.config["ORIGINAL_VIDEO_DIR"])
+    assert Path(record["processed_path"]).suffix == ".mp4"
+    assert Path(record["processed_path"]).is_file()
+    assert Path(record["thumbnail_path"]).is_file()
 
 
 # ============================================================

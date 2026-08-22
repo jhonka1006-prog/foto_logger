@@ -55,7 +55,7 @@ function Upload({ onContinue }) {
       <form action="/upload" method="post" encType="multipart/form-data"
             onSubmit={(e) => { e.preventDefault(); if (files.length) onContinue(files); }}>
         <input ref={inputRef} type="file" name="photos" multiple
-               accept="image/jpeg,image/png,image/webp,image/heic,image/tiff,image/bmp"
+               accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.tiff,.tif,.bmp,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef,.srw,.mp4,.mov,.m4v,.webm"
                style={{ display: 'none' }}
                onChange={(e) => onPick(e.target.files)} />
 
@@ -69,7 +69,7 @@ function Upload({ onContinue }) {
           <h2>Arrastra fotos aquí o <em style={{ color: 'var(--accent-ink)', fontStyle: 'italic' }}>elige</em> del disco</h2>
           <p>Soportamos formatos comunes y los pesados — heic y tiff entre ellos.</p>
           <div className="formats">
-            <span>JPG</span><span>PNG</span><span>WEBP</span><span>HEIC</span><span>TIFF</span><span>BMP</span>
+            <span>JPG</span><span>PNG</span><span>WEBP</span><span>HEIC</span><span>TIFF</span><span>BMP</span><span>RAW</span><span>VIDEO</span>
           </div>
         </div>
 

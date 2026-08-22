@@ -8,6 +8,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,16 @@ class FFmpegInstallation:
         return result.stdout.splitlines()[0] if result.stdout else None
 
 
+def _is_executable_file(path: Path | None) -> bool:
+    """Return whether *path* is a regular executable file.
+
+    Merely finding a bundled file is not enough on macOS: a lost executable
+    bit would otherwise be reported as a valid installation and fail much
+    later, when the user imports a video.
+    """
+    return bool(path and path.is_file() and os.access(path, os.X_OK))
+
+
 def _bundle_candidates() -> list[Path]:
     candidates: list[Path] = []
     executable = Path(sys.executable).resolve()
@@ -54,15 +65,16 @@ def resolve_ffmpeg() -> FFmpegInstallation:
     for directory in _bundle_candidates():
         ffmpeg = directory / "ffmpeg"
         ffprobe = directory / "ffprobe"
-        if ffmpeg.is_file() and ffprobe.is_file():
-            return FFmpegInstallation(ffmpeg, ffprobe, "bundle")
+        if _is_executable_file(ffmpeg) and _is_executable_file(ffprobe):
+            return FFmpegInstallation(ffmpeg.resolve(), ffprobe.resolve(), "bundle")
 
     ffmpeg_env = os.environ.get("FOTO_LOGGER_FFMPEG")
     ffprobe_env = os.environ.get("FOTO_LOGGER_FFPROBE")
     if ffmpeg_env or ffprobe_env:
         env_ffmpeg = Path(ffmpeg_env).expanduser() if ffmpeg_env else None
         env_ffprobe = Path(ffprobe_env).expanduser() if ffprobe_env else None
-        if env_ffmpeg and env_ffprobe and env_ffmpeg.is_file() and env_ffprobe.is_file():
+        if _is_executable_file(env_ffmpeg) and _is_executable_file(env_ffprobe):
+            assert env_ffmpeg is not None and env_ffprobe is not None
             return FFmpegInstallation(env_ffmpeg.resolve(), env_ffprobe.resolve(), "environment")
 
     ffmpeg_path = shutil.which("ffmpeg")
@@ -74,7 +86,9 @@ def resolve_ffmpeg() -> FFmpegInstallation:
     )
 
 
-def binary(name: str) -> str:
+def binary(name: Literal["ffmpeg", "ffprobe"]) -> str:
+    if name not in {"ffmpeg", "ffprobe"}:
+        raise ValueError(f"Binario FFmpeg desconocido: {name}")
     installation = resolve_ffmpeg()
     path = installation.ffmpeg if name == "ffmpeg" else installation.ffprobe
     return str(path) if path else name

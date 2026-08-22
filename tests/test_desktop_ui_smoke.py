@@ -1,8 +1,12 @@
-from PySide6.QtCore import QRect
+import json
+
+import pytest
+from PySide6.QtCore import QDateTime, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
+    QDialog,
     QFileDialog,
     QFrame,
     QLabel,
@@ -10,11 +14,17 @@ from PySide6.QtWidgets import (
     QPushButton,
     QStyleOptionViewItem,
     QTabWidget,
+    QToolButton,
     QWidget,
 )
 
 from app.desktop.application import apply_theme
-from app.desktop.dialogs import ImportConfirmationDialog, SettingsDialog
+from app.desktop.dialogs import (
+    CaptureMetadataDialog,
+    ImportConfirmationDialog,
+    PreviewDialog,
+    SettingsDialog,
+)
 from app.desktop.gallery_delegate import GalleryDelegate
 from app.desktop.gallery_model import GalleryModel
 from app.desktop.main_window import MainWindow
@@ -32,7 +42,7 @@ def test_main_window_web_style_gallery_settings_and_clean_close(monkeypatch, tmp
     application = _application()
     apply_theme(application, "light")
     paths = AppPaths.under(tmp_path / "Application Support" / "Foto Logger")
-    settings = Settings(backups_enabled=False)
+    settings = Settings(backups_enabled=False, telegram_enabled=False)
     service = MediaService(paths, settings)
     window = MainWindow(service)
     stopped = []
@@ -66,6 +76,24 @@ def test_main_window_web_style_gallery_settings_and_clean_close(monkeypatch, tmp
     calendar = window.findChild(QCalendarWidget, "exportCalendar")
     assert title is not None and "Cada foto" in title.text() and "fechada" in title.text()
     assert calendar is not None
+    weekend = calendar.weekdayTextFormat(Qt.DayOfWeek.Sunday).foreground().color()
+    weekday = calendar.weekdayTextFormat(Qt.DayOfWeek.Monday).foreground().color()
+    assert weekend == weekday == QColor("#4e4640")
+    previous_month = calendar.findChild(QToolButton, "qt_calendar_prevmonth")
+    next_month = calendar.findChild(QToolButton, "qt_calendar_nextmonth")
+    assert previous_month is not None and previous_month.accessibleName() == "Mes anterior"
+    assert next_month is not None and next_month.accessibleName() == "Mes siguiente"
+    assert previous_month.size() == next_month.size()
+    assert 32 <= previous_month.width() <= 36
+    assert not previous_month.icon().isNull() and not next_month.icon().isNull()
+    original_month = calendar.selectedDate().month()
+    calendar.showNextMonth()
+    application.processEvents()
+    assert calendar.selectedDate().month() == (original_month % 12) + 1
+    calendar.showPreviousMonth()
+    assert window.minimumWidth() >= 1100
+    assert window.hero_title.minimumHeight() > 112
+    assert window.gallery_page.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     assert "#faf5ed" in application.styleSheet()
 
     upload_page = window.findChild(UploadPage, "uploadPage")
@@ -98,8 +126,10 @@ def test_main_window_web_style_gallery_settings_and_clean_close(monkeypatch, tmp
         "Datos",
         "Backups",
         "Vídeo",
+        "Integraciones",
         "Avanzado",
     ]
+    assert len(settings.api_token) >= 40
     dialog.close()
 
     settings_opened = []
@@ -167,8 +197,8 @@ def test_confirmation_keeps_code_and_metadata_in_sync_and_success_leaves_queue(t
     )
     dialog = ImportConfirmationDialog([candidate])
     dialog.table.item(0, 3).setText("2026-08-22 10:30:00")
-    dialog.table.item(0, 4).setText("41.4033889")
-    dialog.table.item(0, 5).setText("2.1740278")
+    dialog.table.item(0, 5).setText("41.4033889")
+    dialog.table.item(0, 6).setText("2.1740278")
 
     dialog._validate()
 
@@ -224,3 +254,194 @@ def test_gallery_preview_shows_full_portrait_with_transparent_labels(tmp_path):
     # now have a completely transparent background.
     transparent_label_area = rendered.pixelColor(150, 22)
     assert transparent_label_area.red() > 220 and transparent_label_area.green() < 30
+
+
+def test_gallery_frame_adapts_to_landscape_and_square_media(tmp_path):
+    _application()
+    delegate = GalleryDelegate(card_width=300)
+
+    for name, source_size, expected_frame in (
+        ("landscape", (600, 300), QRect(7, 7, 300, 150)),
+        ("square", (400, 400), QRect(7, 7, 300, 300)),
+    ):
+        source = tmp_path / f"{name}.png"
+        media = QImage(*source_size, QImage.Format.Format_RGB32)
+        media.fill(QColor("#19a974"))
+        assert media.save(str(source))
+        model = GalleryModel([{"thumbnail_path": str(source)}])
+        rendered = QImage(330, 410, QImage.Format.Format_RGB32)
+        rendered.fill(QColor("#faf5ed"))
+        painter = QPainter(rendered)
+        option = QStyleOptionViewItem()
+        option.rect = QRect(0, 0, 330, 410)
+        delegate.paint(painter, option, model.index(0))
+        painter.end()
+
+        # Paper remains outside the natural media frame; the frame itself is
+        # sized from the file's aspect ratio instead of a fixed portrait box.
+        assert rendered.pixelColor(160, expected_frame.bottom() + 8) == QColor("#faf5ed")
+        assert rendered.pixelColor(expected_frame.center()) == QColor("#19a974")
+
+
+def test_preview_presents_human_metadata_and_safe_missing_gps_state(tmp_path):
+    application = _application()
+    original = tmp_path / "IMG_20260819_095538.jpg"
+    processed = tmp_path / "processed.jpg"
+    image = QImage(1080, 1920, QImage.Format.Format_RGB32)
+    image.fill(QColor("#4287f5"))
+    assert image.save(str(original))
+    assert image.save(str(processed))
+    record = {
+        "original_name": original.name,
+        "photo_code": "FL-20260819-ABC123",
+        "created_at": "2026-08-19 09:55:38",
+        "media_type": "image",
+        "camera": "Xiaomi Redmi 14C",
+        "original_path": str(original),
+        "processed_path": str(processed),
+        "metadata_json": json.dumps(
+            {
+                "size": [1080, 1920],
+                "format": "JPEG",
+                "settings": "f/1.8 · 1/462s · ISO 50 · 4.0mm",
+            }
+        ),
+    }
+    dialog = PreviewDialog([record], 0)
+    dialog.show()
+    application.processEvents()
+
+    visible = dialog.metadata.toPlainText()
+    assert "19 ago 2026 · 09:55:38" in visible
+    assert "1080 × 1920" in visible
+    assert "Xiaomi Redmi 14C" in visible
+    assert "ƒ/1.8" in visible
+    assert "Sin coordenadas" in visible
+    assert str(tmp_path) not in visible
+    assert '"size"' not in visible
+    assert not dialog.copy_coords_button.isEnabled()
+    assert dialog.copy_coords_button.toolTip() == "Esta foto no contiene coordenadas GPS"
+    assert not dialog.previous_button.isEnabled()
+    assert not dialog.next_button.isEnabled()
+    assert dialog.export_button.isEnabled()
+    dialog.close()
+
+
+def test_preview_edits_capture_time_and_coordinates_in_library(monkeypatch, tmp_path):
+    from app.database import get_image_by_id, init_db, insert_image
+
+    _application()
+    database = tmp_path / "library.db"
+    init_db(database)
+    image_path = tmp_path / "editable.jpg"
+    image = QImage(40, 30, QImage.Format.Format_RGB32)
+    image.fill(QColor("#ffffff"))
+    assert image.save(str(image_path))
+    record_id = insert_image(
+        image_path.name,
+        str(image_path),
+        str(image_path),
+        "2026-08-22 10:00:00",
+        "2026-08-22 10:01:00",
+        db_path=database,
+    )
+    record = get_image_by_id(record_id, database)
+    assert record is not None
+    dialog = PreviewDialog([record], 0, db_path=database)
+    changed = []
+    dialog.metadata_changed.connect(lambda: changed.append(True))
+
+    def edit(form):
+        form.captured_at.setDateTime(
+            QDateTime.fromString("2026-07-03 18:42:09", "yyyy-MM-dd HH:mm:ss")
+        )
+        form.latitude.setText("6,25184")
+        form.longitude.setText("-75,56359")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(CaptureMetadataDialog, "exec", edit)
+    monkeypatch.setattr("app.desktop.dialogs.QMessageBox.information", lambda *_args: None)
+    dialog._edit_metadata()
+
+    assert changed == [True]
+    assert dialog.record["created_at"] == "2026-07-03 18:42:09"
+    assert dialog.record["latitude"] == pytest.approx(6.25184)
+    assert "3 jul 2026 · 18:42:09" in dialog.metadata.toPlainText()
+    assert dialog.copy_coords_button.isEnabled()
+    dialog.close()
+
+
+def test_preview_navigation_copy_and_finder_use_available_file(monkeypatch, tmp_path):
+    application = _application()
+    paths = []
+    for name in ("one.jpg", "two.jpg"):
+        path = tmp_path / name
+        image = QImage(32, 24, QImage.Format.Format_RGB32)
+        image.fill(QColor("#ffffff"))
+        assert image.save(str(path))
+        paths.append(path)
+    records = [
+        {
+            "original_name": path.name,
+            "created_at": "2026-08-22 12:00:00",
+            "media_type": "image",
+            "original_path": str(path),
+            "processed_path": str(path),
+            "latitude": 6.25 if index == 0 else None,
+            "longitude": -75.56 if index == 0 else None,
+        }
+        for index, path in enumerate(paths)
+    ]
+    dialog = PreviewDialog(records, 0)
+    assert not dialog.previous_button.isEnabled()
+    assert dialog.next_button.isEnabled()
+    dialog._copy_coords()
+    assert application.clipboard().text() == "6.25, -75.56"
+    assert dialog.copy_coords_button.text() == "Coordenadas copiadas"
+
+    launched = []
+    monkeypatch.setattr(
+        "app.desktop.dialogs.QProcess.startDetached",
+        lambda program, arguments: launched.append((program, arguments)) or (True, 123),
+    )
+    dialog._reveal()
+    assert launched == [("open", ["-R", str(paths[0])])]
+
+    dialog._step(1)
+    assert dialog.current == 1
+    assert dialog.previous_button.isEnabled()
+    assert not dialog.next_button.isEnabled()
+    assert not dialog.copy_coords_button.isEnabled()
+    dialog._step(1)
+    assert dialog.current == 1
+    dialog.close()
+
+
+def test_preview_handles_missing_files_without_exposing_paths(monkeypatch, tmp_path):
+    _application()
+    missing_original = tmp_path / "missing-original.jpg"
+    missing_processed = tmp_path / "missing-processed.jpg"
+    dialog = PreviewDialog(
+        [
+            {
+                "original_name": "missing.jpg",
+                "media_type": "image",
+                "original_path": str(missing_original),
+                "processed_path": str(missing_processed),
+            }
+        ],
+        0,
+    )
+    assert dialog.image.text() == "No se encontró el archivo para la vista previa."
+    assert not dialog.reveal_button.isEnabled()
+    assert not dialog.export_button.isEnabled()
+    assert str(tmp_path) not in dialog.metadata.toPlainText()
+
+    messages = []
+    monkeypatch.setattr(
+        "app.desktop.dialogs.QMessageBox.information",
+        lambda *_args: messages.append(_args[2]),
+    )
+    dialog._reveal()
+    assert messages == ["No se encontró el original ni el archivo procesado."]
+    dialog.close()

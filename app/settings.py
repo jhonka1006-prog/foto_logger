@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -21,7 +22,15 @@ class Settings:
     backups_enabled: bool = True
     backup_retention: int = 7
     lan_enabled: bool = False
+    api_token: str = ""
+    telegram_enabled: bool = True
     thumbnail_size: int = 190
+
+    def ensure_api_token(self) -> str:
+        """Return the persisted integration secret, creating a strong one once."""
+        if not self.api_token:
+            self.api_token = secrets.token_urlsafe(32)
+        return self.api_token
 
     @classmethod
     def load(cls, path: str | Path) -> Settings:

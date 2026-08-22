@@ -213,12 +213,15 @@ for smoke_check in window_visible topbar primary_nav filters gallery import_butt
   [[ "$(json_value "$smoke_marker" "$smoke_check")" == "true" ]] || \
     fail "Falló el smoke check: $smoke_check"
 done
-for writable_path in database originals processed thumbnails exports backups logs config; do
+for writable_path in database processed thumbnails exports backups logs config; do
   if [[ "$writable_path" == "logs" ]]; then
     [[ -d "$log_root" ]] || fail "No se creó la ruta de logs"
   else
     [[ -d "$data_root/$writable_path" ]] || fail "No se creó la ruta escribible: $writable_path"
   fi
+done
+for writable_path in backups/originales/imagenes backups/originales/videos backups/pdfs backups/snapshots; do
+  [[ -d "$data_root/$writable_path" ]] || fail "No se creó la ruta escribible: $writable_path"
 done
 [[ -f "$data_root/database/foto_logger.db" ]] || fail "No se creó la base SQLite"
 if grep -ERq 'Traceback|CRITICAL|Fatal Python error' "$smoke_output" "$log_root" 2>/dev/null; then

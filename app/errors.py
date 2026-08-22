@@ -9,6 +9,10 @@ class UnsupportedFormatError(FotoLoggerError):
     pass
 
 
+class RawDecoderUnavailableError(UnsupportedFormatError):
+    """Raised when a supported RAW file cannot be opened without the optional decoder."""
+
+
 class CorruptMediaError(FotoLoggerError):
     pass
 

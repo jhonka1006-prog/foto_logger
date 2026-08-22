@@ -34,8 +34,10 @@ def _round_rect(draw, xy, radius, fill):
     draw.rounded_rectangle(xy, radius=radius, fill=fill)
 
 
-def render(size: int) -> Image.Image:
-    img = Image.new("RGB", (size, size), PAPER)
+def render(size: int, *, transparent_outer: bool = False) -> Image.Image:
+    mode = "RGBA" if transparent_outer else "RGB"
+    background = (0, 0, 0, 0) if transparent_outer else PAPER
+    img = Image.new(mode, (size, size), background)
     draw = ImageDraw.Draw(img)
     scale = size / 64
     for color, x, y, w, h, r_ratio in MOTIF:
@@ -44,7 +46,8 @@ def render(size: int) -> Image.Image:
         sw = int(w * scale)
         sh = int(h * scale)
         radius = int(min(sw, sh) * r_ratio)
-        _round_rect(draw, (sx, sy, sx + sw, sy + sh), radius, color)
+        resolved_color = (*color, 255) if transparent_outer else color
+        _round_rect(draw, (sx, sy, sx + sw, sy + sh), radius, resolved_color)
     return img
 
 
@@ -63,7 +66,9 @@ def main():
         print(f"  ✓ {path.relative_to(ROOT)} ({size}×{size})")
     if args.macos_source:
         args.macos_source.parent.mkdir(parents=True, exist_ok=True)
-        render(1024).save(args.macos_source, format="PNG", optimize=True)
+        # macOS does not mask custom icons automatically. Keep the web icons
+        # opaque, but give the .icns source true transparent outer corners.
+        render(1024, transparent_outer=True).save(args.macos_source, format="PNG", optimize=True)
         print(f"  ✓ {args.macos_source} (1024×1024)")
 
 

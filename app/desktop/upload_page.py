@@ -28,7 +28,13 @@ class UploadDropZone(QFrame):
         super().__init__(parent)
         self.setObjectName("uploadDropZone")
         self.setAcceptDrops(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName("Seleccionar fotos y vídeos")
+        self.setAccessibleDescription(
+            "Pulsa Intro o Espacio para elegir archivos, o arrástralos a esta zona"
+        )
+        self.setToolTip(self.accessibleDescription())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 42, 28, 42)
         layout.setSpacing(10)
@@ -49,7 +55,7 @@ class UploadDropZone(QFrame):
         copy.setObjectName("dropZoneCopy")
         copy.setAlignment(Qt.AlignmentFlag.AlignCenter)
         copy.setWordWrap(True)
-        formats = QLabel("JPG   PNG   WEBP   HEIC   TIFF   BMP   ·   MP4   MOV   M4V   WEBM")
+        formats = QLabel("JPG   PNG   WEBP   HEIC   TIFF   BMP   RAW   ·   MP4   MOV   M4V   WEBM")
         formats.setObjectName("dropZoneFormats")
         formats.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(icon)
@@ -61,6 +67,13 @@ class UploadDropZone(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             self.choose_requested.emit()
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):  # type: ignore[no-untyped-def]
+        if event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space}:
+            self.choose_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def dragEnterEvent(self, event):  # type: ignore[no-untyped-def]
         if event.mimeData().hasUrls() and any(url.isLocalFile() for url in event.mimeData().urls()):
@@ -288,7 +301,7 @@ class UploadPage(QWidget):
                     QIcon(
                         pixmap.scaled(
                             QSize(58, 44),
-                            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                            Qt.AspectRatioMode.KeepAspectRatio,
                             Qt.TransformationMode.SmoothTransformation,
                         )
                     )

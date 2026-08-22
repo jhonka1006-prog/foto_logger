@@ -2,10 +2,15 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
+from types import ModuleType
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from app.errors import CorruptMediaError, RawDecoderUnavailableError
+
 logger = logging.getLogger(__name__)
+
+RAW_EXTENSIONS = frozenset({"dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw"})
 
 _FONT_CANDIDATES = [
     # Fedora 38+
@@ -20,6 +25,67 @@ _FONT_CANDIDATES = [
     # macOS
     "/System/Library/Fonts/Helvetica.ttc",
 ]
+
+
+def is_raw_image(path: str | Path) -> bool:
+    return Path(path).suffix.lower().lstrip(".") in RAW_EXTENSIONS
+
+
+def _import_rawpy() -> ModuleType:
+    """Import the native decoder lazily so startup and non-RAW workflows stay isolated."""
+    try:
+        import rawpy
+    except (ImportError, OSError) as exc:
+        raise RawDecoderUnavailableError(
+            "No se puede abrir el archivo RAW porque el decodificador LibRaw "
+            "no está disponible. Reinstala Foto Logger o instala rawpy."
+        ) from exc
+    return rawpy
+
+
+def raw_image_size(path: str | Path) -> tuple[int, int]:
+    """Validate a RAW container and return its visible, orientation-aware dimensions."""
+    rawpy = _import_rawpy()
+    try:
+        with rawpy.imread(str(path)) as raw:
+            sizes = raw.sizes
+            width, height = int(sizes.width), int(sizes.height)
+            # LibRaw flip values 5/6 rotate the visible image by 90 degrees.
+            if int(sizes.flip) in {5, 6}:
+                width, height = height, width
+    except rawpy.LibRawError as exc:
+        raise CorruptMediaError(f"Archivo RAW corrupto o no compatible: {Path(path).name}") from exc
+    except (OSError, ValueError) as exc:
+        raise CorruptMediaError(f"No se pudo leer el archivo RAW: {Path(path).name}") from exc
+    if width <= 0 or height <= 0:
+        raise CorruptMediaError(f"El archivo RAW no contiene una imagen válida: {Path(path).name}")
+    return width, height
+
+
+def open_image(path: str | Path) -> Image.Image:
+    """Open a supported image into a detached PIL image, demosaicing RAW when needed."""
+    if not is_raw_image(path):
+        with Image.open(path) as opened:
+            return ImageOps.exif_transpose(opened).copy()
+
+    rawpy = _import_rawpy()
+    try:
+        with rawpy.imread(str(path)) as raw:
+            pixels = raw.postprocess(
+                use_camera_wb=True,
+                output_color=rawpy.ColorSpace.sRGB,
+                output_bps=8,
+            )
+    except rawpy.LibRawError as exc:
+        raise CorruptMediaError(f"Archivo RAW corrupto o no compatible: {Path(path).name}") from exc
+    except (OSError, ValueError) as exc:
+        raise CorruptMediaError(f"No se pudo revelar el archivo RAW: {Path(path).name}") from exc
+    try:
+        return Image.fromarray(pixels).copy()
+    except (TypeError, ValueError) as exc:
+        raise CorruptMediaError(
+            f"El decodificador RAW produjo una imagen inválida: {Path(path).name}"
+        ) from exc
 
 
 def decimal_to_dms(lat: float, lon: float) -> str:
@@ -89,11 +155,12 @@ def add_timestamp(
     position: str = "bottom",
     scale: float = 1.0,
     photo_code: str | None = None,
+    address: str | None = None,
 ) -> str:
     if timestamp is None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    img = ImageOps.exif_transpose(Image.open(input_path)).convert("RGBA")
+    img = open_image(input_path).convert("RGBA")
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
@@ -151,6 +218,25 @@ def add_timestamp(
 
     if coords_text:
         coords_y = img.height - margin
+        line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
+        normalized_address = " ".join(address.split()) if address else ""
+        if normalized_address:
+            # Keep the requested hierarchy explicit: address immediately above GPS.
+            while (
+                len(normalized_address) > 12
+                and draw.textbbox((0, 0), normalized_address, font=font)[2]
+                > img.width - 2 * margin - 2 * pad_x
+            ):
+                normalized_address = normalized_address[:-2].rstrip() + "…"
+            _draw_label(
+                draw,
+                normalized_address,
+                (img.width - margin, coords_y - line_h - max(6, pad_y // 2)),
+                font,
+                anchor="rd",
+                pad_x=pad_x,
+                pad_y=pad_y,
+            )
         _draw_label(
             draw,
             coords_text,

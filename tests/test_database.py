@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -11,6 +12,8 @@ from app.database import (
     get_images_by_month,
     init_db,
     insert_image,
+    library_summary,
+    update_image_capture,
 )
 
 
@@ -122,6 +125,100 @@ def test_insert_sin_coordenadas_guarda_null(db):
     rows = get_all_images(db_path=db)
     assert rows[0]["latitude"] is None
     assert rows[0]["longitude"] is None
+
+
+def test_address_is_persisted_with_editable_metadata(db):
+    record_id = insert_image(
+        "address.jpg",
+        "/orig/address.jpg",
+        "/proc/address.jpg",
+        "2026-08-22 10:00:00",
+        "2026-08-22 10:01:00",
+        address="Parque de El Poblado, Medellín",
+        db_path=db,
+    )
+    updated = update_image_capture(
+        record_id,
+        "2026-08-22 10:00:00",
+        6.2104,
+        -75.5715,
+        db,
+        address="Parque de El Poblado, Medellín",
+    )
+
+    assert updated["address"] == "Parque de El Poblado, Medellín"
+    metadata = json.loads(updated["metadata_json"])
+    assert metadata["address"] == updated["address"]
+
+
+def test_library_summary_counts_complete_gps_pairs_and_latest(db):
+    insert_image(
+        "gps.jpg",
+        "/orig/gps.jpg",
+        "/proc/gps.jpg",
+        "2026-05-06 10:00:00",
+        "2026-05-06 10:00:00",
+        latitude=40.4168,
+        longitude=-3.7038,
+        db_path=db,
+    )
+    insert_image(
+        "plain.jpg",
+        "/orig/plain.jpg",
+        "/proc/plain.jpg",
+        "2026-05-07 10:00:00",
+        "2026-05-07 10:00:00",
+        db_path=db,
+    )
+
+    assert library_summary(db) == {
+        "total": 2,
+        "gps": 1,
+        "without_gps": 1,
+        "latest": "2026-05-07 10:00:00",
+    }
+
+
+def test_update_image_capture_changes_only_editable_metadata(db):
+    record_id = insert_image(
+        "editable.jpg",
+        "/orig/editable.jpg",
+        "/proc/editable.jpg",
+        "2026-08-22 10:00:00",
+        "2026-08-22 10:01:00",
+        photo_code="FL-20260822-ED1A2B",
+        metadata_json='{"datetime":"2026-08-22 10:00:00","gps":{}}',
+        db_path=db,
+    )
+    before = get_all_images(db)[0]
+    updated = update_image_capture(record_id, "2026-07-03 18:42:09", 6.25184, -75.56359, db)
+
+    assert updated["created_at"] == "2026-07-03 18:42:09"
+    assert updated["latitude"] == pytest.approx(6.25184)
+    assert updated["longitude"] == pytest.approx(-75.56359)
+    assert updated["photo_code"] == before["photo_code"]
+    assert updated["original_path"] == before["original_path"]
+    assert updated["processed_path"] == before["processed_path"]
+    metadata = json.loads(updated["metadata_json"])
+    assert metadata["datetime"] == "2026-07-03 18:42:09"
+    assert metadata["gps"]["lat"] == pytest.approx(6.25184)
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(91.0, 0.0), (0.0, 181.0), (5.0, None)],
+)
+def test_update_image_capture_rejects_invalid_coordinates(db, latitude, longitude):
+    record_id = insert_image(
+        "invalid.jpg",
+        "/orig/invalid.jpg",
+        "/proc/invalid.jpg",
+        "2026-08-22 10:00:00",
+        "2026-08-22 10:01:00",
+        db_path=db,
+    )
+    with pytest.raises(ValueError):
+        update_image_capture(record_id, "2026-08-22 10:00:00", latitude, longitude, db)
 
 
 def test_delete_image(db):

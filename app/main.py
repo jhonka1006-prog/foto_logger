@@ -31,7 +31,17 @@ def create_app(config=None):
         if "THUMBNAIL_DIR" not in config:
             app.config["THUMBNAIL_DIR"] = str(Path(app.config["PROCESSED_DIR"]) / "thumbnails")
 
-    for key in ("ORIGINAL_DIR", "PROCESSED_DIR", "THUMBNAIL_DIR", "EXPORT_DIR", "BACKUP_DIR"):
+    for key in (
+        "ORIGINAL_DIR",
+        "ORIGINAL_IMAGE_DIR",
+        "ORIGINAL_VIDEO_DIR",
+        "PROCESSED_DIR",
+        "THUMBNAIL_DIR",
+        "EXPORT_DIR",
+        "BACKUP_DIR",
+        "PDF_DIR",
+        "DESKTOP_EXPORT_DIR",
+    ):
         Path(app.config[key]).mkdir(parents=True, exist_ok=True)
 
     try:
@@ -76,6 +86,8 @@ def create_app(config=None):
             processed_dir=app.config["PROCESSED_DIR"],
             backup_dir=app.config["BACKUP_DIR"],
             keep=app.config["BACKUP_KEEP"],
+            originals_dir=app.config["ORIGINAL_DIR"],
+            thumbnails_dir=app.config["THUMBNAIL_DIR"],
         )
 
     return app

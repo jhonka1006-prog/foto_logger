@@ -74,7 +74,7 @@ detener el lote.
    medios que no puedan leerse.
 2. Extrae metadata; si no hay fecha, utiliza el `mtime` del archivo.
 3. Copia el original a un nombre UUID temporal y valida la copia con SHA-256.
-4. Mueve atómicamente el original a `originals/`.
+4. Mueve atómicamente el original a `backups/originales/imagenes` o `videos`.
 5. Genera el derivado y la miniatura con nombres temporales.
 6. Mueve los derivados a sus destinos finales.
 7. Verifica otra vez el hash del original.
@@ -85,9 +85,10 @@ Ante un error de E/S o procesamiento, elimina los temporales y derivados de esa
 operación y no inserta un registro incompleto. El original copiado también se
 retira si la importación no puede completarse.
 
-Las fotos se normalizan a JPEG procesado mediante Pillow. Los vídeos se
+Las fotos convencionales se normalizan con Pillow; los RAW se revelan con
+rawpy/LibRaw y se conservan byte a byte. Los vídeos se
 normalizan a MP4 H.264 y generan una miniatura JPEG mediante FFmpeg. La fecha y
-las coordenadas quedan impresas en el derivado; el archivo original permanece
+la dirección/coordenadas quedan impresas en el derivado; el archivo original permanece
 sin modificar.
 
 ## Persistencia
@@ -97,11 +98,14 @@ sin modificar.
 ```text
 ~/Library/Application Support/Foto Logger/
 ├── database/foto_logger.db
-├── originals/
 ├── processed/
 ├── thumbnails/
 ├── exports/
 ├── backups/
+│   ├── originales/imagenes/
+│   ├── originales/videos/
+│   ├── pdfs/
+│   └── snapshots/
 └── config/settings.json
 
 ~/Library/Logs/Foto Logger/
@@ -111,7 +115,7 @@ sin modificar.
 en pruebas o diagnósticos. `AppPaths.is_outside_bundle()` forma parte de la
 verificación para impedir que la app dependa de escribir dentro de `.app`.
 
-SQLite mantiene `PRAGMA user_version = 3`, claves foráneas, `busy_timeout`, WAL,
+SQLite mantiene `PRAGMA user_version = 5`, claves foráneas, `busy_timeout`, WAL,
 transacciones explícitas e índices por nombre, fecha, tipo y SHA-256. Antes de
 ampliar un esquema existente se crea una copia
 `foto_logger.db.v<versión>-<timestamp>.bak` junto a la base.
@@ -122,7 +126,7 @@ Cada registro conserva, entre otros campos:
 - rutas al original, derivado y miniatura;
 - fecha de captura e importación;
 - tipo de medio;
-- latitud, longitud y altitud;
+- dirección, latitud, longitud y altitud;
 - cámara, lente y metadata JSON;
 - SHA-256 del original y estado de favorito.
 
@@ -135,7 +139,7 @@ El servicio de escritorio crea snapshots con nombres de fecha y conserva una
 cantidad configurable. Un snapshot puede incluir:
 
 ```text
-backups/AAAA-MM-DD_HH-MM-SS[-N]/
+backups/snapshots/AAAA-MM-DD_HH-MM-SS[-N]/
 ├── database.db
 ├── images_processed/
 ├── originals/

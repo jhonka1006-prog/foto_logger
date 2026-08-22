@@ -9,6 +9,8 @@ def _fake_pair(directory: Path) -> tuple[Path, Path]:
     ffprobe = directory / "ffprobe"
     ffmpeg.write_bytes(b"binary")
     ffprobe.write_bytes(b"binary")
+    ffmpeg.chmod(0o755)
+    ffprobe.chmod(0o755)
     return ffmpeg, ffprobe
 
 
@@ -66,3 +68,22 @@ def test_macos_app_bundle_candidate_uses_contents_resources(monkeypatch, tmp_pat
     candidates = ffmpeg_tools._bundle_candidates()
 
     assert candidates[0] == executable.parent.parent / "Resources" / "bin"
+
+
+def test_non_executable_bundle_is_ignored(monkeypatch, tmp_path):
+    bundled = _fake_pair(tmp_path / "bundle")
+    bundled[0].chmod(0o644)
+    path_pair = _fake_pair(tmp_path / "path")
+    monkeypatch.setattr(ffmpeg_tools, "_bundle_candidates", lambda: [bundled[0].parent])
+    monkeypatch.delenv("FOTO_LOGGER_FFMPEG", raising=False)
+    monkeypatch.delenv("FOTO_LOGGER_FFPROBE", raising=False)
+    monkeypatch.setattr(
+        ffmpeg_tools.shutil,
+        "which",
+        lambda name: str(path_pair[0] if name == "ffmpeg" else path_pair[1]),
+    )
+
+    installation = ffmpeg_tools.resolve_ffmpeg()
+
+    assert installation.source == "PATH"
+    assert installation.ffmpeg == path_pair[0].resolve()

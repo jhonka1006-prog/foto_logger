@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,300..700;1,8..60,300..700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=20260515i">
+  <link rel="stylesheet" href="/static/styles.css?v=20260515j">
 </head>
 <body>
 <div class="page">
@@ -185,11 +185,13 @@
         <h4>Exportar PDF</h4>
         <p>6 fotos por hoja · tamaño carta · marca timestamp + GPS.</p>
         <div class="cal-head">
+          <button class="iconbtn cal-step" onclick="calStep(-1)" aria-label="Mes anterior" title="Mes anterior">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>
+          </button>
           <span class="cal-title" id="cal-title"></span>
-          <div class="cal-nav">
-            <button class="iconbtn" style="width:28px;height:28px" onclick="calStep(-1)" aria-label="Mes anterior">&#8249;</button>
-            <button class="iconbtn" style="width:28px;height:28px" onclick="calStep(1)" aria-label="Mes siguiente">&#8250;</button>
-          </div>
+          <button class="iconbtn cal-step" onclick="calStep(1)" aria-label="Mes siguiente" title="Mes siguiente">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg>
+          </button>
         </div>
         <div class="cal" id="cal-grid">
           <div class="cal-dow">L</div><div class="cal-dow">M</div><div class="cal-dow">M</div>
@@ -241,11 +243,11 @@
 
 <!-- Lightbox -->
 <div class="lightbox" id="lightbox" style="display:none" role="dialog" aria-modal="true">
-  <button class="lightbox-close" onclick="closeLb()" aria-label="Cerrar">&#215;</button>
-  <button class="lightbox-nav prev" onclick="navLb(-1)" aria-label="Anterior">&#8249;</button>
+  <button class="lightbox-close" onclick="closeLb()" aria-label="Cerrar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <button class="lightbox-nav prev" onclick="navLb(-1)" aria-label="Anterior"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></button>
   <img id="lb-img" src="" alt="">
   <video id="lb-video" controls playsinline preload="metadata" style="display:none;max-width:100%;max-height:100%;border-radius:6px;box-shadow:0 30px 80px rgba(0,0,0,0.4)"></video>
-  <button class="lightbox-nav next" onclick="navLb(1)" aria-label="Siguiente">&#8250;</button>
+  <button class="lightbox-nav next" onclick="navLb(1)" aria-label="Siguiente"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg></button>
 </div>
 
 <!-- Modal de metadatos EXIF -->
@@ -253,7 +255,7 @@
   <div class="fl-modal-card">
     <div class="fl-modal-head">
       <h3 id="meta-title">Metadatos <em>EXIF</em></h3>
-      <button class="fl-modal-x" onclick="closeMeta()" aria-label="Cerrar">&#215;</button>
+  <button class="fl-modal-x" onclick="closeMeta()" aria-label="Cerrar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div id="meta-body" class="fl-modal-body"></div>
   </div>

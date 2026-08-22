@@ -14,22 +14,39 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 from app.backup import backup_data
-from app.database import delete_image_by_id, get_image_by_id, init_db, insert_image
+from app.database import (
+    delete_image_by_id,
+    get_image_by_id,
+    init_db,
+    insert_image,
+    update_image_capture,
+)
 from app.errors import CorruptMediaError, StorageError, UnsupportedFormatError
-from app.image_processor import add_timestamp
+from app.image_processor import RAW_EXTENSIONS, add_timestamp, is_raw_image, open_image
 from app.metadata import extract_metadata
 from app.migration import sha256_file
 from app.paths import AppPaths
 from app.photo_codes import generate_photo_code
 from app.settings import Settings
+from app.storage_migration import migrate_primary_storage
 from app.video_processor import generate_thumbnail, process_video
 
 logger = logging.getLogger(__name__)
 
-IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "heic", "heif", "tiff", "tif", "bmp"}
+IMAGE_EXTENSIONS = {
+    "jpg",
+    "jpeg",
+    "png",
+    "webp",
+    "heic",
+    "heif",
+    "tiff",
+    "tif",
+    "bmp",
+} | set(RAW_EXTENSIONS)
 VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "webm"}
 SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
 
@@ -43,6 +60,7 @@ class ImportCandidate:
     longitude: float | None
     metadata: dict[str, Any]
     photo_code: str
+    address: str = ""
 
 
 @dataclass
@@ -71,7 +89,7 @@ def make_candidate(source: str | Path) -> ImportCandidate:
     metadata = extract_metadata(path)
     if metadata.get("error"):
         raise CorruptMediaError(str(metadata["error"]))
-    if media_type == "image":
+    if media_type == "image" and not is_raw_image(path):
         try:
             with Image.open(path) as image:
                 image.verify()
@@ -89,6 +107,7 @@ def make_candidate(source: str | Path) -> ImportCandidate:
         longitude=gps.get("lon"),
         metadata=metadata,
         photo_code=generate_photo_code(captured),
+        address=str(metadata.get("address") or ""),
     )
 
 
@@ -97,12 +116,20 @@ class MediaService:
         self.paths = paths.ensure()
         self.settings = settings or Settings.load(paths.settings)
         init_db(self.paths.database)
+        migrate_primary_storage(self.paths)
 
-    def import_candidate(self, candidate: ImportCandidate) -> ImportResult:
+    def import_candidate(
+        self, candidate: ImportCandidate, *, create_backup: bool = True
+    ) -> ImportResult:
         source = candidate.source
         extension = source.suffix.lower()
         internal_id = uuid.uuid4().hex
-        original = self.paths.originals / f"{internal_id}{extension}"
+        originals = (
+            self.paths.original_videos
+            if candidate.media_type == "video"
+            else self.paths.original_images
+        )
+        original = originals / f"{internal_id}{extension}"
         processed_extension = ".mp4" if candidate.media_type == "video" else ".jpg"
         processed = self.paths.processed / f"{internal_id}{processed_extension}"
         thumbnail = self.paths.thumbnails / f"{internal_id}.jpg"
@@ -127,6 +154,7 @@ class MediaService:
                     position=self.settings.overlay_position,
                     scale=self.settings.overlay_scale,
                     photo_code=candidate.photo_code,
+                    address=candidate.address,
                 )
                 os.replace(staged_processed, processed)
                 generate_thumbnail(processed, staged_thumbnail, max_side=800)
@@ -142,9 +170,11 @@ class MediaService:
                     position=self.settings.overlay_position,
                     scale=self.settings.overlay_scale,
                     photo_code=candidate.photo_code,
+                    address=candidate.address,
                 )
                 os.replace(staged_processed, processed)
-                self._image_thumbnail(original, staged_thumbnail)
+                thumbnail_source = processed if is_raw_image(original) else original
+                self._image_thumbnail(thumbnail_source, staged_thumbnail)
                 os.replace(staged_thumbnail, thumbnail)
 
             if sha256_file(original) != source_hash:
@@ -158,6 +188,7 @@ class MediaService:
                 processed_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 latitude=candidate.latitude,
                 longitude=candidate.longitude,
+                address=candidate.address,
                 media_type=candidate.media_type,
                 thumbnail_path=str(thumbnail),
                 db_path=self.paths.database,
@@ -169,9 +200,6 @@ class MediaService:
                 metadata_json=json.dumps(candidate.metadata, ensure_ascii=False),
                 photo_code=candidate.photo_code,
             )
-            if self.settings.backups_enabled:
-                self.create_backup()
-            return ImportResult(source=source, record_id=record_id)
         except Exception as exc:
             logger.exception("Import failed for %s", source)
             for artifact in (
@@ -184,6 +212,76 @@ class MediaService:
             ):
                 artifact.unlink(missing_ok=True)
             return ImportResult(source=source, error=str(exc))
+
+        if create_backup and self.settings.backups_enabled:
+            try:
+                self.create_backup()
+            except Exception:
+                # The import is already committed and verified. A backup failure must not
+                # turn it into an orphan database row with deleted media.
+                logger.exception("Post-import backup failed for %s", source)
+        return ImportResult(source=source, record_id=record_id)
+
+    def update_capture(
+        self,
+        record_id: int,
+        captured_at: str,
+        latitude: float | None,
+        longitude: float | None,
+        address: str | None,
+    ) -> dict[str, Any]:
+        """Regenerate the derivative first, then atomically commit editable metadata."""
+        record = get_image_by_id(record_id, self.paths.database)
+        if record is None:
+            raise LookupError("El registro ya no existe")
+        original = Path(str(record.get("original_path") or ""))
+        processed = Path(str(record.get("processed_path") or ""))
+        if not original.is_file() or not processed.parent.is_dir():
+            raise StorageError("No se encontró el original para actualizar la fotografía")
+        staged = processed.with_name(f".{processed.stem}.updating{processed.suffix}")
+        try:
+            if record.get("media_type") == "video":
+                process_video(
+                    original,
+                    staged,
+                    timestamp=captured_at,
+                    latitude=latitude,
+                    longitude=longitude,
+                    position=self.settings.overlay_position,
+                    scale=self.settings.overlay_scale,
+                    photo_code=record.get("photo_code"),
+                    address=address,
+                )
+            else:
+                add_timestamp(
+                    original,
+                    staged,
+                    timestamp=captured_at,
+                    latitude=latitude,
+                    longitude=longitude,
+                    quality=self.settings.jpeg_quality,
+                    position=self.settings.overlay_position,
+                    scale=self.settings.overlay_scale,
+                    photo_code=record.get("photo_code"),
+                    address=address,
+                )
+            os.replace(staged, processed)
+            updated = update_image_capture(
+                record_id,
+                captured_at,
+                latitude,
+                longitude,
+                self.paths.database,
+                address=address,
+            )
+            if record.get("media_type") == "video" and record.get("thumbnail_path"):
+                thumbnail = Path(str(record["thumbnail_path"]))
+                temporary_thumbnail = thumbnail.with_name(f".{thumbnail.name}.updating.jpg")
+                generate_thumbnail(processed, temporary_thumbnail, max_side=800)
+                os.replace(temporary_thumbnail, thumbnail)
+            return updated
+        finally:
+            staged.unlink(missing_ok=True)
 
     def import_batch(
         self,
@@ -198,19 +296,23 @@ class MediaService:
             if cancel and cancel.is_set():
                 result = ImportResult(source=candidate.source, cancelled=True)
             else:
-                result = self.import_candidate(candidate)
+                result = self.import_candidate(candidate, create_backup=False)
             results.append(result)
             if progress:
                 progress(index, total, result)
             if result.cancelled:
                 break
+        if self.settings.backups_enabled and any(result.success for result in results):
+            try:
+                self.create_backup()
+            except Exception:
+                logger.exception("Post-batch backup failed")
         return results
 
     def _image_thumbnail(self, source: Path, destination: Path) -> None:
-        with Image.open(source) as opened:
-            image = ImageOps.exif_transpose(opened)
-            image.thumbnail((800, 800), Image.Resampling.LANCZOS)
-            image.convert("RGB").save(destination, "JPEG", quality=85)
+        image = open_image(source)
+        image.thumbnail((800, 800), Image.Resampling.LANCZOS)
+        image.convert("RGB").save(destination, "JPEG", quality=85)
 
     def create_backup(self) -> Path | None:
         return backup_data(

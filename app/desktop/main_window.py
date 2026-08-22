@@ -2,14 +2,33 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtCore import QDate, QItemSelection, QModelIndex, QSize, Qt, QThreadPool, QTimer, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtCore import (
+    QDate,
+    QItemSelection,
+    QModelIndex,
+    QProcess,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    QUrl,
+)
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QKeySequence,
+    QShortcut,
+    QTextCharFormat,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -29,16 +48,19 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QStackedWidget,
     QStatusBar,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from app.database import query_images, set_favorite
+from app.database import library_summary, query_images, set_favorite
 from app.desktop.dialogs import (
+    ApiAccessDialog,
     BackupsDialog,
     ImportConfirmationDialog,
     PreviewDialog,
@@ -47,12 +69,13 @@ from app.desktop.dialogs import (
 )
 from app.desktop.gallery_delegate import GalleryDelegate
 from app.desktop.gallery_model import GalleryModel
+from app.desktop.icons import chevron_icon
 from app.desktop.theme import palette_for
 from app.desktop.upload_page import UploadPage
 from app.desktop.workers import CandidateWorker, FunctionWorker, ImportWorker
 from app.lan_server import LanServer
 from app.media_service import SUPPORTED_EXTENSIONS, ImportCandidate, ImportResult, MediaService
-from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf
+from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf_copies
 from app.version import APP_NAME, __version__
 
 
@@ -65,17 +88,21 @@ class MainWindow(QMainWindow):
         self.import_worker: ImportWorker | None = None
         self.background_workers: list[FunctionWorker] = []
         self.lan_server = LanServer(service.paths)
+        self.telegram_process = QProcess(self)
         allowed_views = {"Todas", "Hoy", "Este mes", "Favoritos", "Fotos", "Vídeos"}
         remembered = self.settings.last_view if self.settings.remember_last_view else "Todas"
         self.current_view = remembered if remembered in allowed_views else "Todas"
         self.setWindowTitle(APP_NAME)
         self.setObjectName("mainWindow")
         self.resize(1250, 820)
-        self.setMinimumSize(820, 560)
+        # Below this desktop-sized viewport the filter bar and PDF sidebar
+        # cannot remain useful without clipping one another.
+        self.setMinimumSize(1100, 740)
         self.setAcceptDrops(True)
         self._build_ui()
         self._build_menus()
         self.refresh()
+        self._sync_telegram_service()
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -104,11 +131,13 @@ class MainWindow(QMainWindow):
         self.gallery_nav = QPushButton("Galería")
         self.gallery_nav.setObjectName("navButton")
         self.gallery_nav.setCheckable(True)
+        self.gallery_nav.setAccessibleName("Abrir galería")
         self.gallery_nav.setChecked(True)
         self.gallery_nav.clicked.connect(self.show_gallery)
         self.upload_nav = QPushButton("Subir fotos")
         self.upload_nav.setObjectName("navButton")
         self.upload_nav.setCheckable(True)
+        self.upload_nav.setAccessibleName("Abrir subida de fotos")
         self.upload_nav.clicked.connect(self.show_upload)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
@@ -143,7 +172,7 @@ class MainWindow(QMainWindow):
         self.hero_title = QLabel()
         self.hero_title.setObjectName("pageTitle")
         self.hero_title.setTextFormat(Qt.TextFormat.RichText)
-        self.hero_title.setMinimumHeight(112)
+        self.hero_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.page_subtitle = QLabel()
         self.page_subtitle.setObjectName("pageSubtitle")
         self.page_subtitle.setWordWrap(True)
@@ -179,6 +208,7 @@ class MainWindow(QMainWindow):
             button = QPushButton(label)
             button.setObjectName("filterChip")
             button.setCheckable(True)
+            button.setAccessibleName(f"Filtrar por {label}")
             button.setChecked(label == self.current_view)
             button.clicked.connect(lambda _checked=False, view=label: self._select_filter(view))
             self.filter_group.addButton(button)
@@ -189,10 +219,16 @@ class MainWindow(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.setMaximumWidth(165)
         self.search.setObjectName("searchField")
-        self.search.textChanged.connect(self.refresh)
+        self.search.setAccessibleName("Buscar en la biblioteca")
+        self.search_refresh_timer = QTimer(self)
+        self.search_refresh_timer.setSingleShot(True)
+        self.search_refresh_timer.setInterval(180)
+        self.search_refresh_timer.timeout.connect(self.refresh)
+        self.search.textChanged.connect(lambda _text: self.search_refresh_timer.start())
         filter_layout.addWidget(self.search)
         self.sort = QComboBox()
         self.sort.addItems(["Más recientes", "Más antiguos", "Nombre"])
+        self.sort.setAccessibleName("Ordenar galería")
         self.sort.setMaximumWidth(145)
         self.sort.currentIndexChanged.connect(self.refresh)
         filter_layout.addWidget(self.sort)
@@ -207,6 +243,7 @@ class MainWindow(QMainWindow):
         self.model = GalleryModel()
         self.gallery = QListView()
         self.gallery.setObjectName("galleryView")
+        self.gallery.setAccessibleName("Galería de fotos y vídeos")
         self.gallery.setModel(self.model)
         self.gallery.setViewMode(QListView.ViewMode.IconMode)
         self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
@@ -231,14 +268,17 @@ class MainWindow(QMainWindow):
         self.empty_state.setObjectName("emptyState")
         empty_layout = QVBoxLayout(self.empty_state)
         empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_title = QLabel("No hay fotos aún")
-        empty_title.setObjectName("emptyTitle")
-        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_subtitle = QLabel("Sube la primera con el botón “Subir fotos” o arrástrala aquí.")
-        empty_subtitle.setObjectName("emptySubtitle")
-        empty_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_title)
-        empty_layout.addWidget(empty_subtitle)
+        self.empty_title = QLabel("No hay fotos aún")
+        self.empty_title.setObjectName("emptyTitle")
+        self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_subtitle = QLabel(
+            "Sube la primera con el botón “Subir fotos” o arrástrala aquí."
+        )
+        self.empty_subtitle.setObjectName("emptySubtitle")
+        self.empty_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_subtitle.setWordWrap(True)
+        empty_layout.addWidget(self.empty_title)
+        empty_layout.addWidget(self.empty_subtitle)
         self.gallery_stack.addWidget(self.empty_state)
         self.gallery_stack.setMinimumHeight(280)
         gallery_column.addWidget(self.gallery_stack, 1)
@@ -253,11 +293,11 @@ class MainWindow(QMainWindow):
         export_layout.setSpacing(9)
         export_title = QLabel("Exportar PDF")
         export_title.setObjectName("cardTitle")
-        export_subtitle = QLabel("6 fotos por hoja · tamaño carta · marca timestamp + GPS.")
-        export_subtitle.setObjectName("cardSubtitle")
-        export_subtitle.setWordWrap(True)
+        self.export_subtitle = QLabel("6 fotos por hoja · tamaño carta · marca timestamp + GPS.")
+        self.export_subtitle.setObjectName("cardSubtitle")
+        self.export_subtitle.setWordWrap(True)
         export_layout.addWidget(export_title)
-        export_layout.addWidget(export_subtitle)
+        export_layout.addWidget(self.export_subtitle)
         self.export_calendar = QCalendarWidget()
         self.export_calendar.setObjectName("exportCalendar")
         self.export_calendar.setGridVisible(False)
@@ -266,6 +306,9 @@ class MainWindow(QMainWindow):
         )
         self.export_calendar.setFixedHeight(240)
         self.export_calendar.setSelectedDate(QDate.currentDate())
+        self._style_export_calendar()
+        self.export_calendar.currentPageChanged.connect(self._calendar_page_changed)
+        self.export_calendar.setAccessibleName("Mes para exportar en PDF")
         export_layout.addWidget(self.export_calendar)
         density_label = QLabel("FOTOS POR PÁGINA")
         density_label.setObjectName("metaLabel")
@@ -274,6 +317,8 @@ class MainWindow(QMainWindow):
         for density in PDF_LAYOUTS:
             self.pdf_density.addItem(str(density), density)
         self.pdf_density.setCurrentText("6")
+        self.pdf_density.setAccessibleName("Fotos por página")
+        self.pdf_density.currentTextChanged.connect(self._update_pdf_description)
         export_layout.addWidget(self.pdf_density)
         pdf_button = QPushButton("↓  Generar PDF")
         pdf_button.setObjectName("accentButton")
@@ -291,7 +336,7 @@ class MainWindow(QMainWindow):
         summary_layout.addWidget(summary_title)
         self.summary_values: dict[str, QLabel] = {}
         for key, label in (
-            ("total", "fotos totales"),
+            ("total", "registros totales"),
             ("gps", "con coordenadas"),
             ("without_gps", "sin coordenadas"),
             ("latest", "último registro"),
@@ -313,7 +358,18 @@ class MainWindow(QMainWindow):
                 summary_layout.addWidget(divider)
         side.addWidget(summary_card)
         side.addStretch()
-        body.addLayout(side)
+        sidebar_content = QWidget()
+        sidebar_content.setObjectName("sidebarContent")
+        sidebar_content.setLayout(side)
+        self.sidebar_scroll = QScrollArea()
+        self.sidebar_scroll.setObjectName("sidebarScroll")
+        self.sidebar_scroll.setWidgetResizable(True)
+        self.sidebar_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sidebar_scroll.setMinimumWidth(286)
+        self.sidebar_scroll.setMaximumWidth(330)
+        self.sidebar_scroll.setWidget(sidebar_content)
+        body.addWidget(self.sidebar_scroll)
         body.setStretch(0, 1)
         body.setStretch(1, 0)
         content_layout.addLayout(body, 1)
@@ -322,6 +378,7 @@ class MainWindow(QMainWindow):
         page_scroll.setWidgetResizable(True)
         page_scroll.setFrameShape(QFrame.Shape.NoFrame)
         page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page_scroll.setWidget(content)
         self.page_stack = QStackedWidget()
         self.page_stack.setObjectName("mainPages")
@@ -437,6 +494,10 @@ class MainWindow(QMainWindow):
         self.lan_action.setChecked(False)
         self.lan_action.toggled.connect(self._toggle_lan)
         share_menu.addAction(self.lan_action)
+        self.api_credentials_action = QAction("Mostrar credenciales API…", self)
+        self.api_credentials_action.setEnabled(False)
+        self.api_credentials_action.triggered.connect(self._show_api_credentials)
+        share_menu.addAction(self.api_credentials_action)
 
         app_menu = self.menuBar().addMenu(APP_NAME)
         preferences = QAction(
@@ -509,17 +570,26 @@ class MainWindow(QMainWindow):
         records = self._records_for_view()
         self.model.set_records(records)
         self.model.set_icon_size(self.thumbnail_slider.value())
-        gps_count = sum(record.get("latitude") is not None for record in records)
+        gps_count = sum(
+            record.get("latitude") is not None and record.get("longitude") is not None
+            for record in records
+        )
         total = len(records)
         self.page_subtitle.setText(
             f"{total} registro{'s' if total != 1 else ''} · {gps_count} con coordenadas GPS. "
             "Filtra la biblioteca o exporta un PDF mensual con el diseño original."
         )
-        self.summary_values["total"].setText(str(total))
-        self.summary_values["gps"].setText(str(gps_count))
-        self.summary_values["without_gps"].setText(str(total - gps_count))
-        self.summary_values["latest"].setText(
-            str(records[0].get("created_at") or "—")[:10] if records else "—"
+        summary = library_summary(self.service.paths.database)
+        self.summary_values["total"].setText(str(summary["total"]))
+        self.summary_values["gps"].setText(str(summary["gps"]))
+        self.summary_values["without_gps"].setText(str(summary["without_gps"]))
+        self.summary_values["latest"].setText(str(summary["latest"] or "—")[:10])
+        constrained = bool(self.search.text().strip()) or self.current_view != "Todas"
+        self.empty_title.setText("Sin resultados" if constrained else "No hay fotos aún")
+        self.empty_subtitle.setText(
+            "Prueba otra búsqueda o cambia el filtro."
+            if constrained
+            else "Sube la primera con el botón “Subir fotos” o arrástrala aquí."
         )
         self.gallery_stack.setCurrentWidget(self.gallery if records else self.empty_state)
         self.statusBar().showMessage("Biblioteca actualizada", 2000)
@@ -568,15 +638,84 @@ class MainWindow(QMainWindow):
     def _resolved_theme(self) -> str:
         return "light"
 
+    def _style_export_calendar(self) -> None:
+        """Apply neutral day colors and consistent native chevron controls."""
+        colors = palette_for(self._resolved_theme())
+        day_format = QTextCharFormat()
+        day_format.setForeground(QColor(colors.ink_soft))
+        for day in Qt.DayOfWeek:
+            self.export_calendar.setWeekdayTextFormat(day, day_format)
+        header_format = QTextCharFormat()
+        header_format.setForeground(QColor(colors.ink_mute))
+        self.export_calendar.setHeaderTextFormat(header_format)
+        for object_name, direction, label in (
+            ("qt_calendar_prevmonth", "left", "Mes anterior"),
+            ("qt_calendar_nextmonth", "right", "Mes siguiente"),
+        ):
+            button = self.export_calendar.findChild(QToolButton, object_name)
+            if button is None:
+                continue
+            button.setIcon(chevron_icon(direction, colors.ink))
+            button.setIconSize(QSize(16, 16))
+            button.setFixedSize(34, 34)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+        self._calendar_formatted_dates: set[QDate] = set()
+        self._update_calendar_dates(
+            self.export_calendar.yearShown(), self.export_calendar.monthShown()
+        )
+
+    def _update_calendar_dates(self, year: int, month: int) -> None:
+        """De-emphasize adjacent months and identify today without red weekends."""
+        for date in getattr(self, "_calendar_formatted_dates", set()):
+            self.export_calendar.setDateTextFormat(date, QTextCharFormat())
+        formatted: set[QDate] = set()
+        first = QDate(year, month, 1)
+        start = first.addDays(-(first.dayOfWeek() % 7))
+        colors = palette_for(self._resolved_theme())
+        today = QDate.currentDate()
+        for offset in range(42):
+            date = start.addDays(offset)
+            text_format = QTextCharFormat()
+            if date.month() != month:
+                text_format.setForeground(QColor(colors.ink_faint))
+            elif date == today:
+                text_format.setForeground(QColor(colors.accent_ink))
+                text_format.setFontWeight(QFont.Weight.DemiBold)
+            else:
+                continue
+            self.export_calendar.setDateTextFormat(date, text_format)
+            formatted.add(date)
+        self._calendar_formatted_dates = formatted
+
+    def _calendar_page_changed(self, year: int, month: int) -> None:
+        """Keep the month used by PDF export in sync with calendar navigation."""
+        selected = self.export_calendar.selectedDate()
+        if selected.year() != year or selected.month() != month:
+            maximum_day = QDate(year, month, 1).daysInMonth()
+            self.export_calendar.setSelectedDate(
+                QDate(year, month, min(selected.day(), maximum_day))
+            )
+        self._update_calendar_dates(year, month)
+
     def _update_hero_title(self) -> None:
         accent = palette_for(self._resolved_theme()).accent_ink
         self.hero_title.setText(
             f'Cada foto, <span style="font-style:italic;color:{accent}">fechada</span><br>'
             "y ubicada."
         )
+        # Use the actual rich-text/font metrics instead of a hard-coded height;
+        # this prevents ascenders from clipping under Retina/font scaling.
+        self.hero_title.setMinimumHeight(self.hero_title.sizeHint().height() + 8)
 
     def _update_clock(self) -> None:
         self.clock_label.setText(datetime.now().strftime("%H:%M:%S"))
+
+    def _update_pdf_description(self, density: str) -> None:
+        self.export_subtitle.setText(
+            f"{density} fotos por hoja · tamaño carta · marca timestamp + GPS."
+        )
 
     def choose_import(self) -> None:
         patterns = " ".join(f"*.{extension}" for extension in sorted(SUPPORTED_EXTENSIONS))
@@ -601,7 +740,9 @@ class MainWindow(QMainWindow):
         self.import_action.setEnabled(True)
         self.upload_page.set_loading(False)
         if errors:
-            detail = "\n".join(f"{Path(path).name}: {error}" for path, error in errors)
+            detail = "\n".join(
+                f"{Path(path).name}: {_friendly_error(error)}" for path, error in errors
+            )
             QMessageBox.warning(self, "Algunos archivos no se pueden importar", detail)
         if not candidates:
             return
@@ -652,7 +793,8 @@ class MainWindow(QMainWindow):
         message = f"{success} elemento(s) importado(s)."
         if failures:
             message += f"\n{len(failures)} error(es):\n" + "\n".join(
-                f"{result.source.name}: {result.error}" for result in failures
+                f"{result.source.name}: {_friendly_error(result.error or '')}"
+                for result in failures
             )
         if cancelled:
             message += "\nLa operación fue cancelada sin dejar registros incompletos."
@@ -676,8 +818,15 @@ class MainWindow(QMainWindow):
         current = index if index and index.isValid() else self.gallery.currentIndex()
         if not current.isValid() or not self.model.records:
             return
-        dialog = PreviewDialog(self.model.records, current.row(), self)
+        dialog = PreviewDialog(
+            self.model.records,
+            current.row(),
+            db_path=self.service.paths.database,
+            service=self.service,
+            parent=self,
+        )
         dialog.export_requested.connect(lambda record: self._export_records([record]))
+        dialog.metadata_changed.connect(self.refresh)
         dialog.exec()
 
     def export_selected(self) -> None:
@@ -711,27 +860,45 @@ class MainWindow(QMainWindow):
 
     def export_pdf(self) -> None:
         month = self.export_calendar.selectedDate().toString("yyyy-MM")
-        per_page = int(self.pdf_density.currentData())
+        density = self.pdf_density.currentData()
+        if not isinstance(density, int) or density not in PDF_LAYOUTS:
+            QMessageBox.information(
+                self,
+                "Fotos por página",
+                "Selecciona una cantidad válida antes de generar el PDF.",
+            )
+            return
+        per_page = density
         records = query_images(db_path=self.service.paths.database, created_prefix=month)
-        if not records:
+        valid_images = [
+            record
+            for record in records
+            if record.get("media_type", "image") == "image"
+            and Path(str(record.get("processed_path") or "")).is_file()
+        ]
+        if not valid_images:
             QMessageBox.information(
                 self,
                 "Exportar PDF",
-                f"No hay registros para {self.export_calendar.selectedDate().toString('MMMM yyyy')}.",
+                "No hay fotografías disponibles para "
+                f"{self.export_calendar.selectedDate().toString('MMMM yyyy')}.",
             )
             return
-        destination, _ = QFileDialog.getSaveFileName(
-            self, "Guardar PDF", str(Path.home() / default_pdf_name(month, per_page)), "PDF (*.pdf)"
-        )
-        if not destination:
-            return
+        filename = default_pdf_name(month, per_page)
         self._run_background(
             "Generando PDF…",
-            lambda: generate_pdf(records, destination, per_page=per_page),
+            lambda: generate_pdf_copies(
+                valid_images,
+                self.service.paths.pdfs,
+                self.service.paths.desktop,
+                filename=filename,
+                per_page=per_page,
+            ),
             lambda result: QMessageBox.information(
                 self,
                 "PDF generado",
-                f"{result[1]} página(s) guardadas en {result[0].name}.",
+                f"{result[2]} página(s). La copia principal quedó en Backups/PDFs "
+                f"y se exportó {result[1].name} al Escritorio.",
             ),
         )
 
@@ -788,13 +955,33 @@ class MainWindow(QMainWindow):
 
     def _open_path(self, key: str) -> None:
         records = self.selected_records()
-        if records:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(records[0][key]))
+        if not records:
+            return
+        target = Path(str(records[0].get(key) or ""))
+        if not target.is_file():
+            QMessageBox.information(self, "Archivo no disponible", "El archivo ya no existe.")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
+            QMessageBox.warning(self, "Abrir archivo", "No se pudo abrir el archivo.")
 
     def _reveal_selected(self) -> None:
         records = self.selected_records()
-        if records:
-            subprocess.Popen(["open", "-R", records[0]["processed_path"]])
+        if not records:
+            return
+        processed = Path(str(records[0].get("processed_path") or ""))
+        original = Path(str(records[0].get("original_path") or ""))
+        target = processed if processed.is_file() else original
+        if not target.is_file():
+            QMessageBox.information(
+                self,
+                "Archivo no disponible",
+                "No se encontró el original ni el archivo procesado.",
+            )
+            return
+        started = QProcess.startDetached("open", ["-R", str(target)])
+        success = started[0] if isinstance(started, tuple) else started
+        if not success:
+            QMessageBox.warning(self, "Finder", "No se pudo revelar el archivo en Finder.")
 
     def _selection_changed(self, _selected: QItemSelection, _deselected: QItemSelection) -> None:
         records = self.selected_records()
@@ -803,10 +990,11 @@ class MainWindow(QMainWindow):
             return
         record = records[0]
         try:
-            details = json.loads(record.get("metadata_json") or "{}")
-        except json.JSONDecodeError:
+            parsed = json.loads(record.get("metadata_json") or "{}")
+            details = parsed if isinstance(parsed, dict) else {}
+        except (json.JSONDecodeError, TypeError):
             details = {}
-        self.metadata_text.setPlainText(json.dumps(details, ensure_ascii=False, indent=2))
+        self.metadata_text.setHtml(PreviewDialog._metadata_html(record, details))
 
     def open_settings(self) -> None:
         if SettingsDialog(self.settings, self.service.paths, self).exec():
@@ -821,6 +1009,34 @@ class MainWindow(QMainWindow):
             self._update_hero_title()
             self.gallery.viewport().update()
             self.refresh()
+            self._sync_telegram_service()
+
+    def _sync_telegram_service(self) -> None:
+        should_run = self.settings.telegram_enabled
+        running = self.telegram_process.state() != QProcess.ProcessState.NotRunning
+        if should_run and not running:
+            if getattr(sys, "frozen", False):
+                program = sys.executable
+                arguments = ["--telegram-service"]
+            else:
+                program = sys.executable
+                arguments = [
+                    str(Path(__file__).resolve().parents[2] / "run_desktop.py"),
+                    "--telegram-service",
+                ]
+            self.telegram_process.setProgram(program)
+            self.telegram_process.setArguments(arguments)
+            self.telegram_process.start()
+        elif not should_run and running:
+            self._stop_telegram_service()
+
+    def _stop_telegram_service(self) -> None:
+        if self.telegram_process.state() == QProcess.ProcessState.NotRunning:
+            return
+        self.telegram_process.terminate()
+        if not self.telegram_process.waitForFinished(3_000):
+            self.telegram_process.kill()
+            self.telegram_process.waitForFinished(2_000)
 
     def _toggle_favorite(self) -> None:
         records = self.selected_records()
@@ -848,7 +1064,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(label)
         worker.signals.result.connect(on_result)
         worker.signals.error.connect(
-            lambda message: QMessageBox.warning(self, "Operación fallida", message)
+            lambda message: QMessageBox.warning(self, "Operación fallida", _friendly_error(message))
         )
         worker.signals.finished.connect(lambda: self._background_finished(worker))
         self.thread_pool.start(worker)
@@ -878,13 +1094,12 @@ class MainWindow(QMainWindow):
                 self.lan_action.blockSignals(False)
                 return
             try:
+                self.lan_server.api_token = self.settings.ensure_api_token()
+                self.settings.save(self.service.paths.settings)
                 url = self.lan_server.start()
+                self.api_credentials_action.setEnabled(True)
                 QApplication.clipboard().setText(url)
-                QMessageBox.information(
-                    self,
-                    "Acceso desde iPhone",
-                    f"Abre:\n{url}\n\nLa dirección se copió al portapapeles.",
-                )
+                self._show_api_credentials()
             except OSError as exc:
                 self.lan_action.setChecked(False)
                 QMessageBox.critical(
@@ -892,6 +1107,21 @@ class MainWindow(QMainWindow):
                 )
         else:
             self.lan_server.stop()
+            self.api_credentials_action.setEnabled(False)
+
+    def _show_api_credentials(self) -> None:
+        if not self.lan_server.running:
+            QMessageBox.information(
+                self,
+                "API desactivada",
+                "Activa “API y acceso desde red local” en el menú Compartir.",
+            )
+            return
+        ApiAccessDialog(
+            self.lan_server.address.api_url,
+            self.settings.ensure_api_token(),
+            self,
+        ).exec()
 
     def _show_help(self) -> None:
         QMessageBox.information(
@@ -930,5 +1160,16 @@ class MainWindow(QMainWindow):
             self.import_worker.cancel()
             self.thread_pool.waitForDone(30_000)
         self.lan_server.stop()
+        self._stop_telegram_service()
         self.settings.save(self.service.paths.settings)
         event.accept()
+
+
+def _friendly_error(message: str) -> str:
+    """Keep technical paths/tool output in logs instead of user dialogs."""
+    compact = " ".join(str(message).split())
+    if not compact:
+        return "La operación no pudo completarse. Revisa los logs para más detalles."
+    if len(compact) > 180 or "/Users/" in compact or "Traceback" in compact:
+        return "La operación no pudo completarse. Revisa los logs para más detalles."
+    return compact

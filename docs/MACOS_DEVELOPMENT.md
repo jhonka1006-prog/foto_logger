@@ -143,7 +143,7 @@ El script:
 
 1. crea `.venv` si no existe y instala `requirements-dev.txt`;
 2. descarga o valida FFmpeg y ffprobe;
-3. genera `resources/app-icon-1024.png` y `resources/FotoLogger.icns`;
+3. genera `resources/app-icon-1024.png` y `resources/FotoLoggerRounded.icns`;
 4. ejecuta pytest, Ruff (lint y formato) y mypy;
 5. limpia `build/` y `dist/`;
 6. ejecuta PyInstaller con `MACOSX_DEPLOYMENT_TARGET=13.0`;

@@ -5,6 +5,7 @@ import json
 import re
 import tempfile
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,9 @@ from werkzeug.utils import secure_filename
 
 from app.database import get_image_by_code, query_images
 from app.image_processor import decimal_to_dms
+from app.location_service import GeocodingError, geocode_address
 from app.media_service import MediaService, make_candidate
+from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf_copies
 from app.photo_codes import generate_photo_code, is_photo_code
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -52,8 +55,77 @@ def menu():  # type: ignore[no-untyped-def]
                     "label": "Subir fotos",
                     "action": {"method": "POST", "href": url_for("api.create_media")},
                 },
+                {
+                    "id": "monthly_report",
+                    "label": "Reporte mensual PDF",
+                    "action": {"method": "GET", "href": url_for("api.monthly_report")},
+                },
             ]
         }
+    )
+
+
+@api.get("/capabilities")
+def capabilities():  # type: ignore[no-untyped-def]
+    """Small machine-readable contract for bots and automation builders."""
+    return jsonify(
+        {
+            "api_version": "v1",
+            "authentication": {"type": "http", "scheme": "bearer"},
+            "features": {
+                "list_media": True,
+                "upload_media": True,
+                "download_media": True,
+                "edit_capture_metadata": True,
+                "monthly_pdf_report": True,
+            },
+            "limits": {"upload_files_per_request": 50, "list_page_size": 100},
+        }
+    )
+
+
+@api.get("/reports/monthly")
+def monthly_report():  # type: ignore[no-untyped-def]
+    month = request.args.get("month", datetime.now().strftime("%Y-%m"))
+    if not _MONTH_RE.fullmatch(month):
+        return jsonify({"error": "invalid_month", "message": "month debe usar YYYY-MM."}), 400
+    try:
+        per_page = int(request.args.get("per_page", "6"))
+    except ValueError:
+        return jsonify({"error": "invalid_layout", "message": "per_page debe ser un número."}), 400
+    if per_page not in PDF_LAYOUTS:
+        allowed = ", ".join(str(value) for value in PDF_LAYOUTS)
+        return jsonify(
+            {"error": "invalid_layout", "message": f"per_page debe ser uno de: {allowed}."}
+        ), 400
+
+    records = query_images(
+        db_path=_service().paths.database,
+        media_type="image",
+        created_prefix=month,
+    )
+    try:
+        filename = default_pdf_name(month, per_page)
+        generated, _desktop, _pages = generate_pdf_copies(
+            records,
+            _service().paths.pdfs,
+            _service().paths.desktop,
+            filename=filename,
+            per_page=per_page,
+        )
+        content = generated.read_bytes()
+    except ValueError:
+        return jsonify(
+            {
+                "error": "empty_report",
+                "message": f"No hay fotos válidas para el reporte de {month}.",
+            }
+        ), 404
+    return send_file(
+        BytesIO(content),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=filename,
     )
 
 
@@ -97,6 +169,42 @@ def get_media(photo_code: str):  # type: ignore[no-untyped-def]
     if record is None:
         return jsonify({"error": "not_found", "message": "Código no encontrado."}), 404
     return jsonify(_serialize(record, include_metadata=True))
+
+
+@api.patch("/media/<photo_code>")
+def edit_media(photo_code: str):  # type: ignore[no-untyped-def]
+    record = _record(photo_code)
+    if record is None:
+        return jsonify({"error": "not_found", "message": "Código no encontrado."}), 404
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "invalid_json", "message": "Envía un objeto JSON."}), 400
+    captured_at = str(payload.get("captured_at", record.get("created_at") or "")).strip()
+    latitude = payload.get("latitude", record.get("latitude"))
+    longitude = payload.get("longitude", record.get("longitude"))
+    address = str(payload.get("address", record.get("address") or "")).strip() or None
+    if address and address != record.get("address"):
+        try:
+            location = geocode_address(address)
+        except GeocodingError as error:
+            return jsonify({"error": "address_not_found", "message": str(error)}), 422
+        address = location.address
+        latitude = location.latitude
+        longitude = location.longitude
+    # Sending both values as null intentionally removes the stored location.
+    try:
+        latitude = float(latitude) if latitude is not None else None
+        longitude = float(longitude) if longitude is not None else None
+        updated = _service().update_capture(
+            int(record["id"]),
+            captured_at,
+            latitude,
+            longitude,
+            address,
+        )
+    except (TypeError, ValueError) as error:
+        return jsonify({"error": "invalid_metadata", "message": str(error)}), 400
+    return jsonify(_serialize(updated, include_metadata=True))
 
 
 @api.get("/media/<photo_code>/file")
@@ -161,6 +269,8 @@ def create_media():  # type: ignore[no-untyped-def]
                             "dms": decimal_to_dms(candidate.latitude, candidate.longitude),
                         }
                     )
+                candidate.address = override["address"] or candidate.address
+                candidate.metadata["address"] = candidate.address or None
                 result = _service().import_candidate(candidate)
                 if result.success and result.record_id is not None:
                     record = get_image_by_code(candidate.photo_code, _service().paths.database)
@@ -212,6 +322,7 @@ def _serialize(record: dict[str, Any], *, include_metadata: bool = False) -> dic
         "name": record.get("original_name") or record.get("filename"),
         "media_type": record.get("media_type"),
         "captured_at": record.get("created_at"),
+        "address": record.get("address"),
         "coordinates": {
             "latitude": latitude,
             "longitude": longitude,
@@ -244,6 +355,7 @@ def _overrides() -> tuple[dict[str, Any], str | None]:
             return {}, "captured_at debe usar YYYY-MM-DD HH:MM:SS."
     latitude_text = (request.form.get("latitude") or "").strip()
     longitude_text = (request.form.get("longitude") or "").strip()
+    address = (request.form.get("address") or "").strip() or None
     if bool(latitude_text) != bool(longitude_text):
         return {}, "latitude y longitude deben enviarse juntas."
     latitude = longitude = None
@@ -254,8 +366,17 @@ def _overrides() -> tuple[dict[str, Any], str | None]:
             return {}, "Coordenadas no numéricas."
         if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
             return {}, "Coordenadas fuera de rango."
+    if address:
+        try:
+            location = geocode_address(address)
+        except GeocodingError as error:
+            return {}, str(error)
+        address = location.address
+        latitude = location.latitude
+        longitude = location.longitude
     return {
         "captured_at": captured_at,
         "latitude": latitude,
         "longitude": longitude,
+        "address": address,
     }, None

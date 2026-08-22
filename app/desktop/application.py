@@ -32,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--diagnose", action="store_true", help="print a non-interactive diagnostic"
     )
+    parser.add_argument("--telegram-service", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("files", nargs="*", help="media files to import")
     return parser
 
@@ -104,6 +105,11 @@ def _offer_migration(paths: AppPaths) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     paths = AppPaths.default().ensure()
+    if args.telegram_service:
+        from app.telegram_service import run_telegram_service
+
+        configure_logging(paths)
+        return run_telegram_service(paths)
     if args.diagnose:
         print(json.dumps(diagnostic(paths), ensure_ascii=False, indent=2))
         return 0
@@ -114,7 +120,10 @@ def main(argv: list[str] | None = None) -> int:
     application.setApplicationVersion(__version__)
     application.setOrganizationDomain(APP_ID)
     application.setQuitOnLastWindowClosed(True)
-    icon = resource_path("static", "icon-512.png")
+    # QApplication's window icon also becomes the live Dock icon on macOS.
+    # Use the alpha-masked app asset; the opaque web icon would turn it square
+    # again as soon as the process starts.
+    icon = resource_path("resources", "app-icon-1024.png")
     if icon.exists():
         application.setWindowIcon(QIcon(str(icon)))
 

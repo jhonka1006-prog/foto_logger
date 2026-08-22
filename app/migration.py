@@ -69,7 +69,14 @@ def migrate_legacy_data(source: str | Path, paths: AppPaths) -> MigrationResult:
                 original = legacy_dir / relative
                 if sha256_file(item) != sha256_file(original):
                     raise MigrationError(f"Fallo de validación al copiar {original}")
-                target = destination / relative
+                target_root = destination
+                if legacy_name == "images_original":
+                    target_root = (
+                        paths.original_videos
+                        if item.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"}
+                        else paths.original_images
+                    )
+                target = target_root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.exists():
                     if sha256_file(target) == sha256_file(item):

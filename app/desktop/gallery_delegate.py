@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +24,13 @@ from app.image_processor import decimal_to_dms
 class GalleryDelegate(QStyledItemDelegate):
     """Paint native gallery items using the repository's web ``.frame`` design."""
 
+    PIXMAP_CACHE_LIMIT = 160
+
     def __init__(self, card_width: int = 238, theme: str = "light", parent: Any = None):
         super().__init__(parent)
         self.card_width = card_width
         self.theme = theme
-        self._pixmaps: dict[str, QPixmap] = {}
+        self._pixmaps: OrderedDict[str, QPixmap] = OrderedDict()
 
     def set_card_width(self, width: int) -> None:
         self.card_width = max(170, width)
@@ -59,7 +62,7 @@ class GalleryDelegate(QStyledItemDelegate):
         if not isinstance(record, dict):
             return
         colors = palette_for(self.theme)
-        frame = QRect(
+        bounds = QRect(
             option.rect.x() + 7,
             option.rect.y() + 7,
             self.card_width,
@@ -68,22 +71,29 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+        source = record.get("thumbnail_path") or record.get("processed_path")
+        device = painter.device()
+        device_ratio = device.devicePixelRatioF() if device is not None else 1.0
+        pixmap = self._pixmap(source, bounds.size(), device_ratio)
+        media_size = pixmap.deviceIndependentSize().toSize() if not pixmap.isNull() else QSize()
+        frame = self._media_frame(bounds, media_size)
         path = QPainterPath()
         path.addRoundedRect(frame, 10, 10)
-        # Letterbox areas inherit the gallery paper instead of adding dark bars.
-        painter.fillPath(path, QColor(0, 0, 0, 0))
+        # The frame follows the media ratio. Portrait, landscape, and square
+        # files therefore never get a false fixed-format card around them.
         painter.setClipPath(path)
 
-        source = record.get("thumbnail_path") or record.get("processed_path")
-        pixmap = self._pixmap(source, frame.size())
         if not pixmap.isNull():
-            target = QRect(
-                frame.center().x() - pixmap.width() // 2,
-                frame.center().y() - pixmap.height() // 2,
-                pixmap.width(),
-                pixmap.height(),
+            painter.drawPixmap(frame, pixmap, pixmap.rect())
+        else:
+            painter.fillPath(path, QColor(colors.paper_tint))
+            painter.setPen(QColor(colors.ink_mute))
+            painter.setFont(QFont("Helvetica Neue", 11))
+            painter.drawText(
+                frame.adjusted(12, 12, -12, -12),
+                Qt.AlignmentFlag.AlignCenter,
+                "Vista no disponible",
             )
-            painter.drawPixmap(target, pixmap, pixmap.rect())
 
         # Do not tint the whole preview. Metadata gets compact local chips so
         # the actual colors and details remain visible.
@@ -109,6 +119,16 @@ class GalleryDelegate(QStyledItemDelegate):
                 corner="bottom-right",
                 accent=True,
             )
+            address = str(record.get("address") or "").strip()
+            if address:
+                self._corner_label(
+                    painter,
+                    frame,
+                    address,
+                    corner="bottom-right",
+                    accent=False,
+                    level=1,
+                )
 
         photo_code = str(record.get("photo_code") or "")
         if photo_code:
@@ -135,20 +155,39 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.drawRoundedRect(frame, 10, 10)
         painter.restore()
 
-    def _pixmap(self, source: object, size: QSize) -> QPixmap:
+    @staticmethod
+    def _media_frame(bounds: QRect, media_size: QSize) -> QRect:
+        """Return a top-aligned frame that hugs the fitted media exactly."""
+        if media_size.isEmpty():
+            return bounds
+        return QRect(
+            bounds.center().x() - media_size.width() // 2,
+            bounds.top(),
+            media_size.width(),
+            media_size.height(),
+        )
+
+    def _pixmap(self, source: object, size: QSize, device_ratio: float = 1.0) -> QPixmap:
         if not source:
             return QPixmap()
         path = str(Path(str(source)))
-        key = f"{path}:{size.width()}x{size.height()}"
-        if key not in self._pixmaps:
+        ratio = max(1.0, device_ratio)
+        target_size = QSize(round(size.width() * ratio), round(size.height() * ratio))
+        key = f"{path}:{target_size.width()}x{target_size.height()}@{ratio:.2f}"
+        if key in self._pixmaps:
+            self._pixmaps.move_to_end(key)
+        else:
             pixmap = QPixmap(path)
             if not pixmap.isNull():
                 pixmap = pixmap.scaled(
-                    size,
+                    target_size,
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
+                pixmap.setDevicePixelRatio(ratio)
             self._pixmaps[key] = pixmap
+            if len(self._pixmaps) > self.PIXMAP_CACHE_LIMIT:
+                self._pixmaps.popitem(last=False)
         return self._pixmaps[key]
 
     @staticmethod
