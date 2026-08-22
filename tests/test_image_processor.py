@@ -1,5 +1,7 @@
 from pathlib import Path
+
 from PIL import Image
+
 from app.image_processor import add_timestamp
 
 
@@ -44,11 +46,12 @@ def test_add_timestamp_acepta_png(tmp_path):
 
 def test_add_timestamp_con_coordenadas(tmp_path):
     from PIL import Image as PILImage
+
     img = PILImage.new("RGB", (300, 200), color=(100, 150, 200))
     inp = str(tmp_path / "in.jpg")
     out = str(tmp_path / "out.jpg")
     img.save(inp)
-    result = add_timestamp(inp, out, latitude=40.4168, longitude=-3.7038)
+    add_timestamp(inp, out, latitude=40.4168, longitude=-3.7038)
     assert (tmp_path / "out.jpg").exists()
     processed = PILImage.open(out)
     assert processed.size == (300, 200)
@@ -56,6 +59,7 @@ def test_add_timestamp_con_coordenadas(tmp_path):
 
 def test_add_timestamp_sin_coordenadas_no_falla(tmp_path):
     from PIL import Image as PILImage
+
     img = PILImage.new("RGB", (200, 150), color=(80, 80, 80))
     inp = str(tmp_path / "in.jpg")
     out = str(tmp_path / "out.jpg")

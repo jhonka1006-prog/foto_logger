@@ -3,6 +3,7 @@
 Generamos un MP4 corto on-the-fly con ffmpeg (lavfi color) — no se necesitan
 fixtures binarios en el repo.
 """
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,7 +20,6 @@ from app.video_processor import (
     process_video,
 )
 
-
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="ffmpeg/ffprobe no instalado",
@@ -34,14 +34,22 @@ def short_mp4(tmp_path: Path) -> Path:
     en cualquier ffmpeg (Fedora base, Ubuntu con libx264, etc.).
     """
     from app.video_processor import _pick_h264_encoder
+
     out = tmp_path / "input.mp4"
     encoder, enc_args = _pick_h264_encoder()
     subprocess.run(
         [
-            "ffmpeg", "-y",
-            "-f", "lavfi", "-i", "color=c=red:s=320x240:d=2:r=30",
-            "-c:v", encoder, *enc_args,
-            "-pix_fmt", "yuv420p",
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:d=2:r=30",
+            "-c:v",
+            encoder,
+            *enc_args,
+            "-pix_fmt",
+            "yuv420p",
             str(out),
         ],
         check=True,

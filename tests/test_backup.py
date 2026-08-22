@@ -1,8 +1,9 @@
 """Tests del módulo app.backup."""
+
 from pathlib import Path
 from time import sleep
 
-from app.backup import backup_data, _is_snapshot_name
+from app.backup import _is_snapshot_name, backup_data
 
 
 def _seed(tmp_path: Path):
@@ -49,6 +50,7 @@ def test_es_idempotente_con_lock_concurrente(tmp_path):
     db, proc, backups = _seed(tmp_path)
     # Ocupamos el lock manualmente para simular concurrencia.
     from app.backup import _BACKUP_LOCK
+
     assert _BACKUP_LOCK.acquire(blocking=False)
     try:
         result = backup_data(db, proc, backups, keep=3)

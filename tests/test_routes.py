@@ -1,5 +1,6 @@
 import io
 from pathlib import Path
+
 from PIL import Image
 
 
@@ -22,24 +23,23 @@ def test_upload_get_devuelve_200(client):
 
 
 def test_upload_sin_archivo_redirige_con_mensaje(client):
-    resp = client.post("/upload", data={},
-                       content_type="multipart/form-data",
-                       follow_redirects=True)
+    resp = client.post(
+        "/upload", data={}, content_type="multipart/form-data", follow_redirects=True
+    )
     assert b"No se seleccion" in resp.data
 
 
 def test_upload_extension_invalida_redirige_con_mensaje(client):
     data = {"image": (io.BytesIO(b"fake gif data"), "test.gif")}
-    resp = client.post("/upload", data=data,
-                       content_type="multipart/form-data",
-                       follow_redirects=True)
+    resp = client.post(
+        "/upload", data=data, content_type="multipart/form-data", follow_redirects=True
+    )
     assert b"Formato no permitido" in resp.data
 
 
 def test_upload_jpeg_redirige_a_confirm(client):
     data = {"image": (make_jpeg_bytes(), "foto.jpg")}
-    resp = client.post("/upload", data=data,
-                       content_type="multipart/form-data")
+    resp = client.post("/upload", data=data, content_type="multipart/form-data")
     assert resp.status_code == 302
     assert "confirm" in resp.headers["Location"]
 
@@ -54,18 +54,20 @@ def test_upload_confirm_get_devuelve_200(client):
 def test_upload_confirm_post_con_coords_redirige_a_gallery(client):
     data = {"image": (make_jpeg_bytes(), "foto.jpg")}
     client.post("/upload", data=data, content_type="multipart/form-data")
-    resp = client.post("/upload/confirm",
-                       data={"latitude": "40.4168", "longitude": "-3.7038"},
-                       follow_redirects=True)
+    resp = client.post(
+        "/upload/confirm",
+        data={"latitude": "40.4168", "longitude": "-3.7038"},
+        follow_redirects=True,
+    )
     assert resp.status_code == 200
 
 
 def test_upload_confirm_post_sin_coords_redirige_a_gallery(client):
     data = {"image": (make_jpeg_bytes(), "foto.jpg")}
     client.post("/upload", data=data, content_type="multipart/form-data")
-    resp = client.post("/upload/confirm",
-                       data={"latitude": "", "longitude": ""},
-                       follow_redirects=True)
+    resp = client.post(
+        "/upload/confirm", data={"latitude": "", "longitude": ""}, follow_redirects=True
+    )
     assert resp.status_code == 200
 
 
@@ -96,7 +98,7 @@ def test_export_formato_invalido_devuelve_400(client):
 
 
 def test_delete_elimina_registro_db(client, app):
-    from app.database import insert_image, get_all_images
+    from app.database import get_all_images, insert_image
 
     db_path = app.config["DB_PATH"]
     orig_path = Path(app.config["ORIGINAL_DIR"]) / "del_test.jpg"
@@ -104,9 +106,14 @@ def test_delete_elimina_registro_db(client, app):
     orig_path.write_bytes(b"x")
     proc_path.write_bytes(b"x")
 
-    insert_image("del_test.jpg", str(orig_path), str(proc_path),
-                 "2026-05-06 10:00:00", "2026-05-06 10:00:00",
-                 db_path=db_path)
+    insert_image(
+        "del_test.jpg",
+        str(orig_path),
+        str(proc_path),
+        "2026-05-06 10:00:00",
+        "2026-05-06 10:00:00",
+        db_path=db_path,
+    )
 
     resp = client.post("/delete/del_test.jpg", follow_redirects=True)
     assert resp.status_code == 200
@@ -137,9 +144,11 @@ def test_pdf_formato_invalido_devuelve_400(client):
 
 
 def test_pdf_con_imagenes_devuelve_pdf(client, app):
-    from app.database import insert_image
-    from PIL import Image as PILImage
     import io as _io
+
+    from PIL import Image as PILImage
+
+    from app.database import insert_image
 
     # Crear imagen procesada real en disco
     proc_dir = app.config["PROCESSED_DIR"]
@@ -148,16 +157,21 @@ def test_pdf_con_imagenes_devuelve_pdf(client, app):
     img.save(buf, format="JPEG")
     buf.seek(0)
 
-    proc_path = str(__import__('pathlib').Path(proc_dir) / "pdf_test.jpg")
+    proc_path = str(__import__("pathlib").Path(proc_dir) / "pdf_test.jpg")
     PILImage.open(buf).save(proc_path)
 
     orig_dir = app.config["ORIGINAL_DIR"]
-    orig_path = str(__import__('pathlib').Path(orig_dir) / "pdf_test.jpg")
+    orig_path = str(__import__("pathlib").Path(orig_dir) / "pdf_test.jpg")
     PILImage.new("RGB", (100, 80)).save(orig_path)
 
-    insert_image("pdf_test.jpg", orig_path, proc_path,
-                 "2026-05-06 12:00:00", "2026-05-06 12:00:00",
-                 db_path=app.config["DB_PATH"])
+    insert_image(
+        "pdf_test.jpg",
+        orig_path,
+        proc_path,
+        "2026-05-06 12:00:00",
+        "2026-05-06 12:00:00",
+        db_path=app.config["DB_PATH"],
+    )
 
     resp = client.get("/pdf/2026-05")
     assert resp.status_code == 200
@@ -169,7 +183,7 @@ def test_download_imagen_existente(client, app):
     from PIL import Image as PILImage
 
     proc_dir = app.config["PROCESSED_DIR"]
-    proc_path = __import__('pathlib').Path(proc_dir) / "dl_test.jpg"
+    proc_path = __import__("pathlib").Path(proc_dir) / "dl_test.jpg"
     PILImage.new("RGB", (50, 50), color=(10, 20, 30)).save(str(proc_path))
 
     resp = client.get("/download/dl_test.jpg")
@@ -178,8 +192,10 @@ def test_download_imagen_existente(client, app):
 
 
 def test_upload_tiff_valido_redirige_a_confirm(client):
-    from PIL import Image as PILImage
     import io as _io
+
+    from PIL import Image as PILImage
+
     img = PILImage.new("RGB", (100, 80), color=(50, 100, 150))
     buf = _io.BytesIO()
     img.save(buf, format="TIFF")
@@ -191,8 +207,10 @@ def test_upload_tiff_valido_redirige_a_confirm(client):
 
 
 def test_upload_bmp_valido_redirige_a_confirm(client):
-    from PIL import Image as PILImage
     import io as _io
+
+    from PIL import Image as PILImage
+
     img = PILImage.new("RGB", (100, 80), color=(200, 50, 50))
     buf = _io.BytesIO()
     img.save(buf, format="BMP")
@@ -205,6 +223,7 @@ def test_upload_bmp_valido_redirige_a_confirm(client):
 
 def test_allowed_extensions_incluyen_heic():
     from app.routes import _allowed
+
     assert _allowed("foto.heic")
     assert _allowed("foto.HEIC")
     assert _allowed("foto.heif")
@@ -216,9 +235,11 @@ def test_allowed_extensions_incluyen_heic():
 
 def test_pdf_con_75_imagenes(client, app):
     """Verifica que el PDF mensual maneja más de 70 imágenes sin errores."""
-    from app.database import insert_image
-    from PIL import Image as PILImage
     from pathlib import Path as P
+
+    from PIL import Image as PILImage
+
+    from app.database import insert_image
 
     proc_dir = P(app.config["PROCESSED_DIR"])
     orig_dir = P(app.config["ORIGINAL_DIR"])
@@ -239,8 +260,7 @@ def test_pdf_con_75_imagenes(client, app):
         hour = i % 24
         ts = f"2026-07-{day:02d} {hour:02d}:00:00"
 
-        insert_image(filename, str(orig_path), str(proc_path),
-                     ts, ts, db_path=db_path)
+        insert_image(filename, str(orig_path), str(proc_path), ts, ts, db_path=db_path)
 
     resp = client.get("/pdf/2026-07")
 
@@ -281,6 +301,7 @@ def test_upload_confirm_get_muestra_multiples(client):
 
 def test_upload_confirm_post_multiples_procesa_todos(client, app):
     from app.database import get_all_images
+
     data = {
         "image": [
             (make_jpeg_bytes(), "multi1.jpg"),
@@ -343,6 +364,7 @@ def test_geocode_formato_dms(client):
 
 def test_parse_coord_string_decimal():
     from app.routes import _parse_coord_string
+
     lat, lon = _parse_coord_string("40.4168, -3.7038")
     assert abs(lat - 40.4168) < 0.0001
     assert abs(lon - (-3.7038)) < 0.0001
@@ -350,6 +372,7 @@ def test_parse_coord_string_decimal():
 
 def test_parse_coord_string_dms():
     from app.routes import _parse_coord_string
+
     # Con letra O (Oeste)
     lat, lon = _parse_coord_string("6°15'34\" N 75°35'35\" O")
     assert abs(lat - 6.2594) < 0.01
@@ -358,6 +381,7 @@ def test_parse_coord_string_dms():
 
 def test_parse_coord_string_dms_digito_cero():
     from app.routes import _parse_coord_string
+
     # Con dígito 0 en lugar de letra O — formato del usuario
     lat, lon = _parse_coord_string("6°15'34\" N 75°35'35\"0")
     assert lat is not None, "El dígito 0 al final debe interpretarse como Oeste"
@@ -367,6 +391,7 @@ def test_parse_coord_string_dms_digito_cero():
 
 def test_parse_coord_string_vacio():
     from app.routes import _parse_coord_string
+
     assert _parse_coord_string("") == (None, None)
     assert _parse_coord_string(None) == (None, None)
 
@@ -387,12 +412,14 @@ def test_mobile_confirm_get_devuelve_200(client):
 
 def test_mobile_confirm_post_procesa_y_redirige(client, app):
     from app.database import get_all_images
+
     data = {"image": (make_jpeg_bytes(), "movil.jpg")}
     client.post("/mobile/upload", data=data, content_type="multipart/form-data")
-    resp = client.post("/mobile/confirm",
-                       data={"location": "", "latitude": "6.259444",
-                             "longitude": "-75.592361"},
-                       follow_redirects=True)
+    resp = client.post(
+        "/mobile/confirm",
+        data={"location": "", "latitude": "6.259444", "longitude": "-75.592361"},
+        follow_redirects=True,
+    )
     assert resp.status_code == 200
     rows = get_all_images(db_path=app.config["DB_PATH"])
     assert len(rows) == 1
@@ -403,11 +430,14 @@ def test_mobile_confirm_post_procesa_y_redirige(client, app):
 # PDF dinámico: per_page configurable (v0.6)
 # ============================================================
 
+
 def _seed_pdf_image(app, filename, year_month):
     """Helper que inserta una imagen procesada lista para el PDF."""
-    from app.database import insert_image
-    from PIL import Image as PILImage
     from pathlib import Path as _P
+
+    from PIL import Image as PILImage
+
+    from app.database import insert_image
 
     proc_dir = _P(app.config["PROCESSED_DIR"])
     orig_dir = _P(app.config["ORIGINAL_DIR"])
@@ -416,8 +446,7 @@ def _seed_pdf_image(app, filename, year_month):
     PILImage.new("RGB", (200, 150), color=(120, 90, 60)).save(str(proc_path))
     PILImage.new("RGB", (200, 150)).save(str(orig_path))
     ts = f"{year_month}-01 12:00:00"
-    insert_image(filename, str(orig_path), str(proc_path), ts, ts,
-                 db_path=app.config["DB_PATH"])
+    insert_image(filename, str(orig_path), str(proc_path), ts, ts, db_path=app.config["DB_PATH"])
 
 
 def test_pdf_per_page_default_es_6(client, app):
@@ -464,6 +493,7 @@ def test_pdf_per_page_30_contact_sheet(client, app):
 def test_pdf_layouts_cubren_rango_extendido():
     """Sanity check: el dict de layouts incluye al menos las opciones nuevas."""
     from app.routes import PDF_LAYOUTS
+
     for n in (1, 2, 4, 6, 9, 12, 16, 20, 25, 30):
         assert n in PDF_LAYOUTS, f"falta layout para {n}"
         cols, rows = PDF_LAYOUTS[n]
@@ -475,16 +505,20 @@ def test_pdf_layouts_cubren_rango_extendido():
 # y queda cubierto en test_video_processor.py.
 # ============================================================
 
+
 def test_upload_rechaza_extension_no_permitida(client):
     import io as _io
+
     data = {"image": (_io.BytesIO(b"fake"), "archivo.pdf")}
-    resp = client.post("/upload", data=data, content_type="multipart/form-data",
-                       follow_redirects=True)
+    resp = client.post(
+        "/upload", data=data, content_type="multipart/form-data", follow_redirects=True
+    )
     assert resp.status_code == 200  # redirige a /upload con flash
 
 
 def test_allowed_acepta_videos():
     from app.routes import _allowed
+
     assert _allowed("clip.mp4")
     assert _allowed("IMG_0001.MOV")
     assert _allowed("anim.webm")

@@ -1,0 +1,50 @@
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from app.errors import CorruptMediaError
+from app.image_processor import add_timestamp
+from app.media_service import make_candidate
+from app.metadata import extract_image_metadata
+from app.video_processor import extract_video_metadata
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_fixture_with_exif_extracts_capture_and_camera():
+    metadata = extract_image_metadata(FIXTURES / "with-exif.jpg")
+
+    assert metadata["datetime"] == "2026-05-15 12:34:56"
+    assert metadata["camera"] == "FotoLogger SyntheticCam"
+    assert metadata["lens"] == "Fixture 35mm"
+
+
+def test_fixture_without_exif_has_no_capture_metadata():
+    metadata = extract_image_metadata(FIXTURES / "without-exif.jpg")
+
+    assert metadata["datetime"] is None
+    assert metadata["camera"] is None
+    assert metadata["gps"]["lat"] is None
+
+
+def test_orientation_fixture_is_transposed_before_overlay(tmp_path):
+    destination = tmp_path / "oriented.jpg"
+    add_timestamp(FIXTURES / "orientation-6.jpg", destination)
+
+    with Image.open(destination) as image:
+        assert image.size == (24, 40)
+
+
+def test_corrupt_fixture_is_rejected():
+    with pytest.raises(CorruptMediaError):
+        make_candidate(FIXTURES / "corrupt.jpg")
+
+
+def test_short_video_fixture_is_probeable():
+    metadata = extract_video_metadata(FIXTURES / "short.mp4")
+
+    if metadata["duration_s"] is None:
+        pytest.skip("ffprobe no está disponible en este entorno")
+    assert metadata["size"] == [96, 64]
+    assert 0.3 <= metadata["duration_s"] <= 1.0
