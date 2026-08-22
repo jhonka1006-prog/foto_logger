@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QPersistentModelIndex, QSize, Qt
+from PySide6.QtGui import QIcon, QPixmap
+
+
+class GalleryModel(QAbstractListModel):
+    RecordRole = Qt.ItemDataRole.UserRole + 1
+
+    def __init__(self, records: list[dict[str, Any]] | None = None):
+        super().__init__()
+        self.records = records or []
+        self.icon_size = 190
+        self._cache: dict[str, QIcon] = {}
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.records)
+
+    def data(
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
+        if not index.isValid() or not 0 <= index.row() < len(self.records):
+            return None
+        record = self.records[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            name = record.get("original_name") or record.get("filename") or "Sin nombre"
+            date = (record.get("created_at") or "")[:16]
+            badge = "  ▶" if record.get("media_type") == "video" else ""
+            return f"{name}{badge}\n{date}"
+        if role == Qt.ItemDataRole.DecorationRole:
+            path = record.get("thumbnail_path") or record.get("processed_path")
+            if not path:
+                return QIcon()
+            key = f"{path}:{self.icon_size}"
+            if key not in self._cache:
+                pixmap = QPixmap(path)
+                if not pixmap.isNull():
+                    pixmap = pixmap.scaled(
+                        QSize(self.icon_size, self.icon_size),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                self._cache[key] = QIcon(pixmap)
+            return self._cache[key]
+        if role == Qt.ItemDataRole.SizeHintRole:
+            return QSize(self.icon_size + 28, self.icon_size + 55)
+        if role == self.RecordRole:
+            return record
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return record.get("original_name") or record.get("filename")
+        return None
+
+    def set_records(self, records: list[dict[str, Any]]) -> None:
+        self.beginResetModel()
+        self.records = records
+        self.endResetModel()
+
+    def set_icon_size(self, size: int) -> None:
+        self.icon_size = size
+        self._cache.clear()
+        if self.records:
+            self.dataChanged.emit(
+                self.index(0),
+                self.index(len(self.records) - 1),
+                [Qt.ItemDataRole.DecorationRole, Qt.ItemDataRole.SizeHintRole],
+            )
+
+    def record(self, index: QModelIndex) -> dict[str, Any] | None:
+        if index.isValid() and 0 <= index.row() < len(self.records):
+            return self.records[index.row()]
+        return None

@@ -1,0 +1,702 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+
+from PySide6.QtCore import QItemSelection, QModelIndex, QSize, Qt, QThreadPool, QUrl
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QDockWidget,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QSplitter,
+    QStatusBar,
+    QTextEdit,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.database import query_images, set_favorite
+from app.desktop.dialogs import (
+    BackupsDialog,
+    ImportConfirmationDialog,
+    PreviewDialog,
+    SettingsDialog,
+    about_text,
+)
+from app.desktop.gallery_model import GalleryModel
+from app.desktop.workers import CandidateWorker, FunctionWorker, ImportWorker
+from app.lan_server import LanServer
+from app.media_service import SUPPORTED_EXTENSIONS, ImportCandidate, ImportResult, MediaService
+from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf
+from app.version import APP_NAME
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, service: MediaService):
+        super().__init__()
+        self.service = service
+        self.settings = service.settings
+        self.thread_pool = QThreadPool.globalInstance()
+        self.import_worker: ImportWorker | None = None
+        self.background_workers: list[FunctionWorker] = []
+        self.lan_server = LanServer(service.paths)
+        self.current_view = self.settings.last_view if self.settings.remember_last_view else "Todas"
+        self.setWindowTitle(APP_NAME)
+        self.setObjectName("mainWindow")
+        self.resize(1250, 820)
+        self.setMinimumSize(820, 560)
+        self.setAcceptDrops(True)
+        self._build_ui()
+        self._build_menus()
+        self.refresh()
+
+    def _build_ui(self) -> None:
+        toolbar = QToolBar("Biblioteca")
+        toolbar.setObjectName("mainToolbar")
+        toolbar.setMovable(False)
+        self.addToolBar(toolbar)
+        title = QLabel("  Foto Logger  ")
+        title.setStyleSheet("font-size: 18px; font-weight: 650;")
+        toolbar.addWidget(title)
+        self.search = QLineEdit(placeholderText="Buscar")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(330)
+        self.search.setObjectName("searchField")
+        self.search.textChanged.connect(self.refresh)
+        toolbar.addWidget(self.search)
+        toolbar.addSeparator()
+        self.sort = QComboBox()
+        self.sort.addItems(["Más recientes", "Más antiguos", "Nombre"])
+        self.sort.currentIndexChanged.connect(self.refresh)
+        toolbar.addWidget(self.sort)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(spacer)
+        import_button = QPushButton("Importar…")
+        import_button.setObjectName("importButton")
+        import_button.clicked.connect(self.choose_import)
+        toolbar.addWidget(import_button)
+
+        splitter = QSplitter()
+        self.sidebar = QListWidget()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setMaximumWidth(210)
+        self.sidebar.setMinimumWidth(165)
+        self.sidebar.setSpacing(2)
+        self.sidebar.setStyleSheet(
+            "QListWidget { border: 0; padding: 8px; }"
+            "QListWidget::item { border-radius: 7px; padding: 7px 10px; }"
+            "QListWidget::item:selected { background: palette(highlight); "
+            "color: palette(highlighted-text); }"
+        )
+        for item in (
+            "Biblioteca",
+            "Todas",
+            "Hoy",
+            "Este mes",
+            "Favoritos",
+            "Fotos",
+            "Vídeos",
+            "Exportaciones",
+            "Backups",
+            "Configuración",
+        ):
+            self.sidebar.addItem(item)
+        matches = self.sidebar.findItems(self.current_view, Qt.MatchFlag.MatchExactly)
+        self.sidebar.setCurrentItem(matches[0] if matches else self.sidebar.item(1))
+        self.sidebar.currentTextChanged.connect(self._view_changed)
+        splitter.addWidget(self.sidebar)
+
+        center = QWidget()
+        center_layout = QVBoxLayout(center)
+        center_layout.setContentsMargins(14, 10, 14, 8)
+        heading_row = QHBoxLayout()
+        self.heading = QLabel(self.current_view)
+        self.heading.setStyleSheet("font-size: 24px; font-weight: 650;")
+        self.count_label = QLabel()
+        self.thumbnail_slider = QSlider(Qt.Orientation.Horizontal)
+        self.thumbnail_slider.setRange(110, 280)
+        self.thumbnail_slider.setValue(self.settings.thumbnail_size)
+        self.thumbnail_slider.setMaximumWidth(150)
+        self.thumbnail_slider.setToolTip("Tamaño de miniaturas")
+        self.thumbnail_slider.valueChanged.connect(self._thumbnail_size)
+        heading_row.addWidget(self.heading)
+        heading_row.addWidget(self.count_label)
+        heading_row.addStretch()
+        heading_row.addWidget(QLabel("Miniaturas"))
+        heading_row.addWidget(self.thumbnail_slider)
+        center_layout.addLayout(heading_row)
+
+        self.model = GalleryModel()
+        self.gallery = QListView()
+        self.gallery.setObjectName("galleryView")
+        self.gallery.setModel(self.model)
+        self.gallery.setViewMode(QListView.ViewMode.IconMode)
+        self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
+        self.gallery.setMovement(QListView.Movement.Static)
+        self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.gallery.setUniformItemSizes(True)
+        self.gallery.setIconSize(QSize(self.settings.thumbnail_size, self.settings.thumbnail_size))
+        self.gallery.setWordWrap(True)
+        self.gallery.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.gallery.doubleClicked.connect(self.preview)
+        self.gallery.customContextMenuRequested.connect(self._context_menu)
+        self.gallery.selectionModel().selectionChanged.connect(self._selection_changed)
+        center_layout.addWidget(self.gallery, 1)
+        splitter.addWidget(center)
+        splitter.setStretchFactor(1, 1)
+        self.setCentralWidget(splitter)
+
+        self.metadata_dock = QDockWidget("Metadata", self)
+        self.metadata_dock.setObjectName("metadataDock")
+        self.metadata_text = QTextEdit(readOnly=True)
+        self.metadata_dock.setWidget(self.metadata_text)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.metadata_dock)
+        self.metadata_dock.hide()
+
+        status = QStatusBar()
+        status.setObjectName("statusBar")
+        self.progress = QProgressBar()
+        self.progress.setMaximumWidth(260)
+        self.progress.hide()
+        self.cancel_button = QPushButton("Cancelar")
+        self.cancel_button.clicked.connect(self.cancel_import)
+        self.cancel_button.hide()
+        status.addPermanentWidget(self.progress)
+        status.addPermanentWidget(self.cancel_button)
+        self.setStatusBar(status)
+
+    def _build_menus(self) -> None:
+        file_menu = self.menuBar().addMenu("Archivo")
+        self.import_action = QAction(
+            "Importar…", self, shortcut=QKeySequence(QKeySequence.StandardKey.Open)
+        )
+        self.import_action.triggered.connect(self.choose_import)
+        file_menu.addAction(self.import_action)
+        export = QAction("Exportar…", self, shortcut=QKeySequence("Ctrl+E"))
+        export.triggered.connect(self.export_selected)
+        file_menu.addAction(export)
+        pdf = QAction("Generar PDF mensual…", self)
+        pdf.triggered.connect(self.export_pdf)
+        file_menu.addAction(pdf)
+        backup = QAction("Crear backup", self)
+        backup.triggered.connect(self.create_backup)
+        file_menu.addAction(backup)
+
+        edit_menu = self.menuBar().addMenu("Editar")
+        select_all = QAction(
+            "Seleccionar todo",
+            self,
+            shortcut=QKeySequence(QKeySequence.StandardKey.SelectAll),
+        )
+        select_all.triggered.connect(self.gallery.selectAll)
+        edit_menu.addAction(select_all)
+        find = QAction("Buscar", self, shortcut=QKeySequence(QKeySequence.StandardKey.Find))
+        find.triggered.connect(self.search.setFocus)
+        edit_menu.addAction(find)
+        edit_menu.addSeparator()
+        for label, key, method in (
+            ("Deshacer", QKeySequence.StandardKey.Undo, "undo"),
+            ("Rehacer", QKeySequence.StandardKey.Redo, "redo"),
+            ("Cortar", QKeySequence.StandardKey.Cut, "cut"),
+            ("Copiar", QKeySequence.StandardKey.Copy, "copy"),
+            ("Pegar", QKeySequence.StandardKey.Paste, "paste"),
+        ):
+            action = QAction(label, self, shortcut=QKeySequence(key))
+            action.triggered.connect(lambda _checked=False, name=method: self._dispatch_edit(name))
+            edit_menu.addAction(action)
+
+        view_menu = self.menuBar().addMenu("Ver")
+        bigger = QAction("Aumentar miniaturas", self, shortcut=QKeySequence("Ctrl++"))
+        smaller = QAction("Reducir miniaturas", self, shortcut=QKeySequence("Ctrl+-"))
+        bigger.triggered.connect(
+            lambda: self.thumbnail_slider.setValue(self.thumbnail_slider.value() + 20)
+        )
+        smaller.triggered.connect(
+            lambda: self.thumbnail_slider.setValue(self.thumbnail_slider.value() - 20)
+        )
+        view_menu.addActions([bigger, smaller, self.metadata_dock.toggleViewAction()])
+        fullscreen = QAction(
+            "Pantalla completa",
+            self,
+            shortcut=QKeySequence(QKeySequence.StandardKey.FullScreen),
+        )
+        fullscreen.triggered.connect(
+            lambda: self.showNormal() if self.isFullScreen() else self.showFullScreen()
+        )
+        view_menu.addAction(fullscreen)
+
+        window_menu = self.menuBar().addMenu("Ventana")
+        minimize = QAction("Minimizar", self, shortcut=QKeySequence("Ctrl+M"))
+        minimize.triggered.connect(self.showMinimized)
+        zoom = QAction("Zoom", self)
+        zoom.triggered.connect(self.showMaximized)
+        window_menu.addActions([minimize, zoom])
+
+        share_menu = self.menuBar().addMenu("Compartir")
+        self.lan_action = QAction("Acceso desde red local", self, checkable=True)
+        self.lan_action.setChecked(False)
+        self.lan_action.toggled.connect(self._toggle_lan)
+        share_menu.addAction(self.lan_action)
+
+        app_menu = self.menuBar().addMenu(APP_NAME)
+        preferences = QAction(
+            "Configuración…",
+            self,
+            shortcut=QKeySequence(QKeySequence.StandardKey.Preferences),
+        )
+        preferences.setMenuRole(QAction.MenuRole.PreferencesRole)
+        preferences.triggered.connect(self.open_settings)
+        app_menu.addAction(preferences)
+        about = QAction(f"Acerca de {APP_NAME}", self)
+        about.setMenuRole(QAction.MenuRole.AboutRole)
+        about.triggered.connect(
+            lambda: QMessageBox.about(self, f"Acerca de {APP_NAME}", about_text())
+        )
+        app_menu.addAction(about)
+        quit_action = QAction(
+            "Salir de Foto Logger",
+            self,
+            shortcut=QKeySequence(QKeySequence.StandardKey.Quit),
+        )
+        quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+        application = QApplication.instance()
+        if application is not None:
+            quit_action.triggered.connect(application.quit)
+        app_menu.addAction(quit_action)
+
+        help_menu = self.menuBar().addMenu("Ayuda")
+        help_action = QAction("Ayuda de Foto Logger", self)
+        help_action.triggered.connect(self._show_help)
+        help_menu.addAction(help_action)
+
+        QShortcut(QKeySequence(Qt.Key.Key_Space), self.gallery, lambda: self.preview())
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self.gallery, self.delete_selected)
+        QShortcut(QKeySequence("Ctrl+Backspace"), self.gallery, self.delete_selected)
+        QShortcut(QKeySequence.StandardKey.Close, self, self._close_window)
+
+    def _records_for_view(self) -> list[dict[str, Any]]:
+        media_type = None
+        prefix = None
+        favorites = False
+        today = datetime.now().strftime("%Y-%m-%d")
+        if self.current_view == "Hoy":
+            prefix = today
+        elif self.current_view == "Este mes":
+            prefix = today[:7]
+        elif self.current_view == "Fotos":
+            media_type = "image"
+        elif self.current_view == "Vídeos":
+            media_type = "video"
+        elif self.current_view == "Favoritos":
+            favorites = True
+        records = query_images(
+            db_path=self.service.paths.database,
+            media_type=media_type,
+            created_prefix=prefix,
+            search=self.search.text().strip() or None,
+            favorites=favorites,
+        )
+        if self.sort.currentIndex() == 1:
+            records.reverse()
+        elif self.sort.currentIndex() == 2:
+            records.sort(key=lambda item: (item.get("original_name") or item["filename"]).lower())
+        return records
+
+    def refresh(self) -> None:
+        records = self._records_for_view()
+        self.model.set_records(records)
+        self.model.set_icon_size(self.thumbnail_slider.value())
+        self.count_label.setText(f"{len(records)} elemento{'s' if len(records) != 1 else ''}")
+        self.statusBar().showMessage("Biblioteca actualizada", 2000)
+
+    def _view_changed(self, view: str) -> None:
+        if not view or view == "Biblioteca":
+            return
+        if view == "Exportaciones":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.service.paths.exports)))
+            return
+        if view == "Backups":
+            dialog = BackupsDialog(self.service, self)
+            if dialog.exec():
+                self.refresh()
+            return
+        if view == "Configuración":
+            self.open_settings()
+            return
+        self.current_view = view
+        self.heading.setText(view)
+        self.settings.last_view = view
+        self.settings.save(self.service.paths.settings)
+        self.refresh()
+
+    def _thumbnail_size(self, value: int) -> None:
+        self.model.set_icon_size(value)
+        self.gallery.setIconSize(QSize(value, value))
+        self.settings.thumbnail_size = value
+
+    def choose_import(self) -> None:
+        patterns = " ".join(f"*.{extension}" for extension in sorted(SUPPORTED_EXTENSIONS))
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Importar fotos y vídeos", str(Path.home()), f"Media admitida ({patterns})"
+        )
+        if files:
+            self.begin_import(files)
+
+    def begin_import(self, files: list[str]) -> None:
+        self.statusBar().showMessage("Leyendo metadata…")
+        self.import_action.setEnabled(False)
+        worker = CandidateWorker(files)
+        worker.signals.finished.connect(self._candidates_ready)
+        self.thread_pool.start(worker)
+
+    def _candidates_ready(
+        self, candidates: list[ImportCandidate], errors: list[tuple[str, str]]
+    ) -> None:
+        self.import_action.setEnabled(True)
+        if errors:
+            detail = "\n".join(f"{Path(path).name}: {error}" for path, error in errors)
+            QMessageBox.warning(self, "Algunos archivos no se pueden importar", detail)
+        if not candidates:
+            return
+        if self.settings.import_behavior == "confirm":
+            dialog = ImportConfirmationDialog(candidates, self)
+            if dialog.exec() != ImportConfirmationDialog.DialogCode.Accepted:
+                return
+        self._start_import_worker(candidates)
+
+    def _start_import_worker(self, candidates: list[ImportCandidate]) -> None:
+        self.import_worker = ImportWorker(self.service, candidates)
+        self.import_worker.signals.progress.connect(self._import_progress)
+        self.import_worker.signals.finished.connect(self._import_finished)
+        self.progress.setRange(0, len(candidates))
+        self.progress.setValue(0)
+        self.progress.show()
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.show()
+        self.import_action.setEnabled(False)
+        self.thread_pool.start(self.import_worker)
+
+    def _import_progress(self, index: int, total: int, result: ImportResult) -> None:
+        self.progress.setValue(index)
+        status = "Importado" if result.success else "Error"
+        self.statusBar().showMessage(f"{status}: {result.source.name} ({index}/{total})")
+
+    def _import_finished(self, results: list[ImportResult]) -> None:
+        self.progress.hide()
+        self.cancel_button.hide()
+        self.cancel_button.setEnabled(True)
+        self.import_action.setEnabled(True)
+        self.import_worker = None
+        self.refresh()
+        failures = [result for result in results if result.error]
+        cancelled = any(result.cancelled for result in results)
+        success = sum(result.success for result in results)
+        message = f"{success} elemento(s) importado(s)."
+        if failures:
+            message += f"\n{len(failures)} error(es):\n" + "\n".join(
+                f"{result.source.name}: {result.error}" for result in failures
+            )
+        if cancelled:
+            message += "\nLa operación fue cancelada sin dejar registros incompletos."
+        QMessageBox.information(self, "Importación finalizada", message)
+
+    def cancel_import(self) -> None:
+        if self.import_worker:
+            self.import_worker.cancel()
+            self.cancel_button.setEnabled(False)
+            self.statusBar().showMessage("Cancelando después del archivo actual…")
+
+    def selected_records(self) -> list[dict[str, Any]]:
+        return [
+            record
+            for index in self.gallery.selectionModel().selectedIndexes()
+            if (record := self.model.record(index)) is not None
+        ]
+
+    def preview(self, index: QModelIndex | None = None) -> None:
+        current = index if index and index.isValid() else self.gallery.currentIndex()
+        if not current.isValid() or not self.model.records:
+            return
+        dialog = PreviewDialog(self.model.records, current.row(), self)
+        dialog.export_requested.connect(lambda record: self._export_records([record]))
+        dialog.exec()
+
+    def export_selected(self) -> None:
+        records = self.selected_records()
+        if not records:
+            QMessageBox.information(self, "Exportar", "Selecciona uno o más elementos.")
+            return
+        self._export_records(records)
+
+    def _export_records(self, records: list[dict[str, Any]]) -> None:
+        if len(records) == 1:
+            source = Path(records[0]["processed_path"])
+            destination, _ = QFileDialog.getSaveFileName(
+                self,
+                "Exportar",
+                str(Path.home() / (records[0].get("original_name") or source.name)),
+            )
+            if destination:
+                shutil.copy2(source, destination)
+        else:
+            destination = QFileDialog.getExistingDirectory(
+                self, "Exportar selección", str(Path.home())
+            )
+            if destination:
+                for record in records:
+                    source = Path(record["processed_path"])
+                    target = Path(destination) / (record.get("original_name") or source.name)
+                    if target.exists():
+                        target = target.with_name(f"{target.stem}-{record['id']}{target.suffix}")
+                    shutil.copy2(source, target)
+
+    def export_pdf(self) -> None:
+        month = datetime.now().strftime("%Y-%m")
+        densities = [str(value) for value in PDF_LAYOUTS]
+        density, accepted = QComboBox(), False
+        density.addItems(densities)
+        density.setCurrentText("6")
+        box = QMessageBox(self)
+        box.setWindowTitle("PDF mensual")
+        box.setText(f"Generar PDF de {month}")
+        layout = box.layout()
+        if layout is not None:
+            cast(QGridLayout, layout).addWidget(density, 1, 1)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+        accepted = box.exec() == QMessageBox.StandardButton.Ok
+        if not accepted:
+            return
+        per_page = int(density.currentText())
+        destination, _ = QFileDialog.getSaveFileName(
+            self, "Guardar PDF", str(Path.home() / default_pdf_name(month, per_page)), "PDF (*.pdf)"
+        )
+        if not destination:
+            return
+        records = query_images(db_path=self.service.paths.database, created_prefix=month)
+        self._run_background(
+            "Generando PDF…",
+            lambda: generate_pdf(records, destination, per_page=per_page),
+            lambda result: QMessageBox.information(
+                self,
+                "PDF generado",
+                f"{result[1]} página(s) guardadas en {result[0].name}.",
+            ),
+        )
+
+    def create_backup(self) -> None:
+        self._run_background(
+            "Creando backup…",
+            self.service.create_backup,
+            lambda backup: (
+                QMessageBox.information(self, "Backup creado", backup.name)
+                if backup
+                else QMessageBox.warning(
+                    self, "Backup", "No se pudo crear el backup. Revisa los logs."
+                )
+            ),
+        )
+
+    def delete_selected(self) -> None:
+        records = self.selected_records()
+        if not records:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Mover a la papelera",
+            f"¿Mover {len(records)} elemento(s) y sus derivados a la Papelera?\nSe creará un backup antes.",
+            QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        for record in records:
+            self.service.delete_record(int(record["id"]), trash=True)
+        self.refresh()
+
+    def _context_menu(self, point: Any) -> None:
+        index = self.gallery.indexAt(point)
+        if index.isValid() and index not in self.gallery.selectionModel().selectedIndexes():
+            self.gallery.setCurrentIndex(index)
+        menu = QMenu(self)
+        menu.addAction("Vista previa", self.preview)
+        menu.addAction("Abrir original", lambda: self._open_path("original_path"))
+        menu.addAction("Abrir procesado", lambda: self._open_path("processed_path"))
+        menu.addAction("Mostrar en Finder", self._reveal_selected)
+        menu.addSeparator()
+        records = self.selected_records()
+        favorite_label = (
+            "Quitar de favoritos"
+            if records and all(item.get("favorite") for item in records)
+            else "Añadir a favoritos"
+        )
+        menu.addAction(favorite_label, self._toggle_favorite)
+        menu.addAction("Exportar…", self.export_selected)
+        menu.addAction("Mover a la Papelera…", self.delete_selected)
+        menu.exec(self.gallery.viewport().mapToGlobal(point))
+
+    def _open_path(self, key: str) -> None:
+        records = self.selected_records()
+        if records:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(records[0][key]))
+
+    def _reveal_selected(self) -> None:
+        records = self.selected_records()
+        if records:
+            subprocess.Popen(["open", "-R", records[0]["processed_path"]])
+
+    def _selection_changed(self, _selected: QItemSelection, _deselected: QItemSelection) -> None:
+        records = self.selected_records()
+        if not records:
+            self.metadata_text.clear()
+            return
+        record = records[0]
+        try:
+            details = json.loads(record.get("metadata_json") or "{}")
+        except json.JSONDecodeError:
+            details = {}
+        self.metadata_text.setPlainText(json.dumps(details, ensure_ascii=False, indent=2))
+
+    def open_settings(self) -> None:
+        if SettingsDialog(self.settings, self.service.paths, self).exec():
+            from app.desktop.application import apply_theme
+
+            application = QApplication.instance()
+            if application is not None:
+                desktop_application = cast(QApplication, application)
+                desktop_application.setProperty("fotoLoggerTheme", self.settings.theme)
+                apply_theme(desktop_application, self.settings.theme)
+            self.refresh()
+
+    def _toggle_favorite(self) -> None:
+        records = self.selected_records()
+        favorite = not bool(records and all(item.get("favorite") for item in records))
+        for record in records:
+            set_favorite(int(record["id"]), favorite, self.service.paths.database)
+        self.refresh()
+
+    def _dispatch_edit(self, method: str) -> None:
+        focused = QApplication.focusWidget()
+        handler = getattr(focused, method, None)
+        if callable(handler):
+            handler()
+
+    def _run_background(
+        self,
+        label: str,
+        operation: Callable[[], Any],
+        on_result: Callable[[Any], object],
+    ) -> None:
+        worker = FunctionWorker(operation)
+        self.background_workers.append(worker)
+        self.progress.setRange(0, 0)
+        self.progress.show()
+        self.statusBar().showMessage(label)
+        worker.signals.result.connect(on_result)
+        worker.signals.error.connect(
+            lambda message: QMessageBox.warning(self, "Operación fallida", message)
+        )
+        worker.signals.finished.connect(lambda: self._background_finished(worker))
+        self.thread_pool.start(worker)
+
+    def _background_finished(self, worker: FunctionWorker) -> None:
+        if worker in self.background_workers:
+            self.background_workers.remove(worker)
+        if not self.background_workers and self.import_worker is None:
+            self.progress.hide()
+        self.statusBar().showMessage("Operación finalizada", 2000)
+
+    def _close_window(self) -> None:
+        self.close()
+
+    def _toggle_lan(self, enabled: bool) -> None:
+        if enabled:
+            answer = QMessageBox.warning(
+                self,
+                "Compartir en red local",
+                "Foto Logger será accesible desde otros dispositivos de esta red WiFi. ¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self.lan_action.blockSignals(True)
+                self.lan_action.setChecked(False)
+                self.lan_action.blockSignals(False)
+                return
+            try:
+                url = self.lan_server.start()
+                QApplication.clipboard().setText(url)
+                QMessageBox.information(
+                    self,
+                    "Acceso desde iPhone",
+                    f"Abre:\n{url}\n\nLa dirección se copió al portapapeles.",
+                )
+            except OSError as exc:
+                self.lan_action.setChecked(False)
+                QMessageBox.critical(
+                    self, "No se pudo compartir", f"El puerto 5000 no está disponible: {exc}"
+                )
+        else:
+            self.lan_server.stop()
+
+    def _show_help(self) -> None:
+        QMessageBox.information(
+            self,
+            "Ayuda de Foto Logger",
+            "Arrastra fotos o vídeos a la ventana, o usa ⌘O.\n"
+            "Pulsa Espacio para previsualizar, ⌘F para buscar y ⌘E para exportar.",
+        )
+
+    def dragEnterEvent(self, event: Any) -> None:
+        if event.mimeData().hasUrls() and any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: Any) -> None:
+        files = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if files:
+            self.begin_import(files)
+            event.acceptProposedAction()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.background_workers:
+            QMessageBox.information(
+                self,
+                "Operación en curso",
+                "Espera a que termine la exportación o el backup antes de cerrar.",
+            )
+            event.ignore()
+            return
+        if self.import_worker:
+            answer = QMessageBox.question(
+                self, "Cerrar Foto Logger", "Hay una importación en curso. ¿Cancelar y salir?"
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.import_worker.cancel()
+            self.thread_pool.waitForDone(30_000)
+        self.lan_server.stop()
+        self.settings.save(self.service.paths.settings)
+        event.accept()

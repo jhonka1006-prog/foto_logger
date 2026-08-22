@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import sys
+import traceback
+from pathlib import Path
+from types import TracebackType
+
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+
+from app.database import integrity_check
+from app.desktop.main_window import MainWindow
+from app.ffmpeg_tools import resolve_ffmpeg
+from app.logging_config import configure_logging
+from app.media_service import MediaService
+from app.migration import detect_legacy_data, migrate_legacy_data
+from app.paths import AppPaths, legacy_data_candidates
+from app.resources import resource_path
+from app.settings import Settings
+from app.version import APP_ID, APP_NAME, __version__
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=APP_NAME)
+    parser.add_argument("--smoke-test", action="store_true", help="launch and exit after UI checks")
+    parser.add_argument(
+        "--diagnose", action="store_true", help="print a non-interactive diagnostic"
+    )
+    parser.add_argument("files", nargs="*", help="media files to import")
+    return parser
+
+
+def diagnostic(paths: AppPaths) -> dict[str, object]:
+    installation = resolve_ffmpeg()
+    paths.ensure()
+    service = MediaService(paths)
+    del service
+    return {
+        "app": APP_NAME,
+        "version": __version__,
+        "architecture": platform.machine(),
+        "python": platform.python_version(),
+        "data_root": str(paths.root),
+        "logs": str(paths.logs),
+        "database_ok": integrity_check(paths.database),
+        "write_paths_outside_bundle": paths.is_outside_bundle(sys.executable),
+        "ffmpeg": str(installation.ffmpeg) if installation.ffmpeg else None,
+        "ffprobe": str(installation.ffprobe) if installation.ffprobe else None,
+        "ffmpeg_source": installation.source,
+        "ffmpeg_version": installation.version(),
+    }
+
+
+def apply_theme(application: QApplication, theme: str) -> None:
+    if theme == "system":
+        application.setPalette(application.style().standardPalette())
+        return
+    palette = QPalette()
+    if theme == "dark":
+        palette.setColor(QPalette.ColorRole.Window, QColor(30, 30, 32))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(240, 240, 242))
+        palette.setColor(QPalette.ColorRole.Base, QColor(23, 23, 25))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(38, 38, 41))
+        palette.setColor(QPalette.ColorRole.Text, QColor(240, 240, 242))
+        palette.setColor(QPalette.ColorRole.Button, QColor(46, 46, 49))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(240, 240, 242))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(194, 85, 42))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(255, 255, 255))
+    else:
+        palette = application.style().standardPalette()
+    application.setPalette(palette)
+
+
+def _offer_migration(paths: AppPaths) -> None:
+    if os.environ.get("FOTO_LOGGER_SKIP_MIGRATION") == "1" or paths.database.exists():
+        return
+    project_root = Path(__file__).resolve().parents[2]
+    legacy = detect_legacy_data(legacy_data_candidates(project_root))
+    if not legacy or legacy == paths.root:
+        return
+    answer = QMessageBox.question(
+        None,
+        "Migrar datos anteriores",
+        f"Se encontraron datos de la versión web en:\n{legacy}\n\n"
+        "¿Copiarlos a Application Support? El origen no se modificará.",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.Yes,
+    )
+    if answer == QMessageBox.StandardButton.Yes:
+        try:
+            result = migrate_legacy_data(legacy, paths)
+            QMessageBox.information(
+                None,
+                "Migración completada",
+                f"Se copiaron {result.copied_files} archivos. El origen permanece intacto.",
+            )
+        except Exception as exc:
+            QMessageBox.critical(None, "Migración fallida", str(exc))
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    paths = AppPaths.default().ensure()
+    if args.diagnose:
+        print(json.dumps(diagnostic(paths), ensure_ascii=False, indent=2))
+        return 0
+
+    application = QApplication(sys.argv[:1])
+    application.setApplicationName(APP_NAME)
+    application.setApplicationDisplayName(APP_NAME)
+    application.setApplicationVersion(__version__)
+    application.setOrganizationDomain(APP_ID)
+    application.setQuitOnLastWindowClosed(True)
+    icon = resource_path("static", "icon-512.png")
+    if icon.exists():
+        application.setWindowIcon(QIcon(str(icon)))
+
+    logger = configure_logging(paths)
+
+    def exception_hook(
+        exception_type: type[BaseException], value: BaseException, tb: TracebackType | None
+    ) -> None:
+        detail = "".join(traceback.format_exception(exception_type, value, tb))
+        logger.critical("Unhandled exception\n%s", detail)
+        QMessageBox.critical(
+            None,
+            "Foto Logger encontró un error",
+            "La operación no pudo completarse. Revisa los logs para detalles.",
+        )
+
+    sys.excepthook = exception_hook
+    try:
+        from pillow_heif import register_heif_opener
+
+        register_heif_opener()
+    except ImportError:
+        logger.warning("pillow-heif is unavailable; HEIC import is disabled")
+
+    _offer_migration(paths)
+    settings = Settings.load(paths.settings)
+    apply_theme(application, settings.theme)
+    service = MediaService(paths, settings)
+    window = MainWindow(service)
+    window.show()
+    if args.files:
+        QTimer.singleShot(0, lambda: window.begin_import(args.files))
+
+    if args.smoke_test:
+        marker = paths.logs / "smoke-ok.json"
+        marker.unlink(missing_ok=True)
+
+        def finish_smoke() -> None:
+            checks = {
+                "window_visible": window.isVisible(),
+                "sidebar": window.findChild(QWidget, "sidebar") is not None,
+                "gallery": window.findChild(QWidget, "galleryView") is not None,
+                "import_button": window.findChild(QWidget, "importButton") is not None,
+                "settings_action": bool(window.menuBar().actions()),
+                "database_ok": integrity_check(paths.database),
+                "write_paths_outside_bundle": paths.is_outside_bundle(sys.executable),
+            }
+            marker.write_text(json.dumps(checks, indent=2), encoding="utf-8")
+            logger.info("SMOKE_TEST %s", checks)
+            application.exit(0 if all(checks.values()) else 2)
+
+        QTimer.singleShot(1800, finish_smoke)
+    return application.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
