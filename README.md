@@ -170,7 +170,7 @@ La descarga también exige binarios Mach-O arm64, versión exacta, filtro
 `drawtext` y encoder `libx264`. Los binarios se guardan en `resources/bin/`, no
 se versionan, y PyInstaller los copia a `Contents/Resources/bin/`.
 
-## Compatibilidad web y acceso desde iPhone
+## Compatibilidad web y API local
 
 La aplicación web heredada sigue disponible para desarrollo:
 
@@ -179,12 +179,15 @@ python -m app.main
 ```
 
 Esto escucha en `0.0.0.0:5000`. La app de escritorio solo inicia ese servidor
-cuando se activa **Compartir → Acceso desde red local** y se confirma la
-advertencia; al cerrar la app, lo detiene.
+cuando se activa **Compartir → API y acceso desde red local** y se confirma la
+advertencia; al cerrar la app, lo detiene. La API v1 vive en `/api/v1` e incluye
+galería, subida múltiple, consulta por código y descarga de archivos.
 
-El servidor LAN no implementa autenticación ni TLS. Úsalo exclusivamente en una
-red privada de confianza, desactívalo al terminar y no expongas el puerto 5000 a
-Internet.
+El servidor LAN no implementa TLS. La API puede protegerse definiendo
+`FOTO_LOGGER_API_TOKEN`, que exige un token Bearer en todas sus rutas. Úsalo
+exclusivamente en una red privada de confianza, desactívalo al terminar y no
+expongas el puerto 5000 a Internet. Consulta [`docs/API.md`](docs/API.md) para el
+contrato y ejemplos de integración.
 
 ## Documentación
 
@@ -194,6 +197,7 @@ Internet.
   el layout web anterior.
 - [`docs/MACOS_DEVELOPMENT.md`](docs/MACOS_DEVELOPMENT.md): entorno, pruebas,
   build, DMG, firma y notarización.
+- [`docs/API.md`](docs/API.md): API local v1, autenticación y ejemplos de uso.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md): avisos de terceros.
 
 ## Estado de verificación

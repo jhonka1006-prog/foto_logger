@@ -27,6 +27,8 @@ def test_image_import_preserves_original_sha256_and_creates_derivatives(tmp_path
     assert record["original_name"] == source.name
     assert record["media_type"] == "image"
     assert record["sha256_original"] == source_hash
+    assert record["photo_code"] == candidate.photo_code
+    assert record["photo_code"].startswith("FL-")
     assert Path(record["original_path"]).read_bytes() == source_bytes
     assert Path(record["processed_path"]).is_file()
     assert Path(record["thumbnail_path"]).is_file()

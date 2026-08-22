@@ -282,9 +282,11 @@ También se inicia desde **Compartir → Acceso desde red local**. Ambas rutas
 escuchan en `0.0.0.0:5000`. El modo de escritorio exige una confirmación y apaga
 el servidor al cerrar.
 
-No existe autenticación ni TLS para esta función. No la uses en redes públicas,
-no abras el puerto en el router y no la presentes como un servicio accesible por
-Internet.
+No existe TLS para esta función y la interfaz web heredada no exige
+autenticación. La API v1 admite un token Bearer mediante
+`FOTO_LOGGER_API_TOKEN`; consulta [`API.md`](API.md). No uses el servidor en
+redes públicas, no abras el puerto en el router y no lo presentes como un
+servicio accesible por Internet.
 
 ## Diagnóstico de problemas
 

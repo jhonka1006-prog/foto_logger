@@ -20,6 +20,12 @@ def test_index_devuelve_200(client):
 def test_upload_get_devuelve_200(client):
     resp = client.get("/upload")
     assert resp.status_code == 200
+    nav = resp.data.split(b'<nav class="nav"', 1)[1].split(b"</nav>", 1)[0]
+    assert nav.count(b'href="/gallery"') == 1
+    assert nav.count(b'href="/upload"') == 1
+    assert b'href="/mobile"' not in resp.data
+    assert b"localStorage.getItem('fl-theme')" not in resp.data
+    assert b"document.documentElement.dataset.theme='light'" in resp.data
 
 
 def test_upload_sin_archivo_redirige_con_mensaje(client):
@@ -81,6 +87,35 @@ def test_gallery_vacia_devuelve_200(client):
     resp = client.get("/gallery")
     assert resp.status_code == 200
     assert b"No hay" in resp.data
+
+
+def test_gallery_muestra_codigo_arriba_y_coordenadas_a_la_derecha(client, app):
+    from app.database import insert_image
+
+    original = Path(app.config["ORIGINAL_DIR"]) / "codigo.jpg"
+    processed = Path(app.config["PROCESSED_DIR"]) / "codigo.jpg"
+    original.write_bytes(b"original")
+    processed.write_bytes(b"processed")
+    insert_image(
+        "codigo.jpg",
+        str(original),
+        str(processed),
+        "2026-08-22 09:15:00",
+        "2026-08-22 09:16:00",
+        latitude=6.25944,
+        longitude=-75.59236,
+        photo_code="FL-20260822-ABC123",
+        db_path=app.config["DB_PATH"],
+    )
+
+    resp = client.get("/gallery")
+
+    assert resp.status_code == 200
+    assert b'<div class="frame-id">FL-20260822-ABC123</div>' in resp.data
+    assert b'class="stamp-meta"' in resp.data
+    assert b'class="stamp-r"' in resp.data
+    assert b'href="/mobile"' not in resp.data
+    assert b"localStorage.getItem('fl-theme')" not in resp.data
 
 
 def test_export_mes_sin_imagenes(client):

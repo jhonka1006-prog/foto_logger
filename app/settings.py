@@ -11,7 +11,7 @@ from pathlib import Path
 
 @dataclass
 class Settings:
-    theme: str = "system"
+    theme: str = "light"
     last_view: str = "Todas"
     remember_last_view: bool = True
     import_behavior: str = "confirm"

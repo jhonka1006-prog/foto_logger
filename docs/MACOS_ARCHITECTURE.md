@@ -175,9 +175,10 @@ de la app de escritorio. `LanServer` usa Werkzeug en `0.0.0.0:5000`, en un hilo
 daemon, y se detiene al desactivar la acción o cerrar la aplicación.
 
 El acceso LAN es **opt-in**, muestra una confirmación y no se activa por la sola
-existencia de una preferencia guardada. No hay autenticación ni TLS en esta capa;
-por tanto, el modelo de seguridad presupone una red privada de confianza y nunca
-una publicación a Internet.
+existencia de una preferencia guardada. No hay TLS y la interfaz Flask heredada
+no está autenticada. La API v1 puede exigir un token Bearer configurando
+`FOTO_LOGGER_API_TOKEN`; aun así, el modelo de seguridad presupone una red
+privada de confianza y nunca una publicación a Internet.
 
 ## Bundle macOS
 

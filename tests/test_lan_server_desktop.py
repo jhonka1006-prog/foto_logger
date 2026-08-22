@@ -21,6 +21,11 @@ def test_lan_server_is_opt_in_serves_mobile_page_and_stops(tmp_path):
         assert response.status == 200
         assert b"foto_logger" in body
         assert url.endswith(f":{server.address.port}/mobile")
+        assert server.address.mobile_url == url
+        assert server.address.api_url.endswith(f":{server.address.port}/api/v1")
+        with urllib.request.urlopen(f"{server.address.api_url}/health", timeout=5) as api_response:
+            assert api_response.status == 200
+            assert b'"api_version":"v1"' in api_response.read()
     finally:
         server.stop()
 

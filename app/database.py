@@ -10,8 +10,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.photo_codes import generate_photo_code, is_photo_code, legacy_photo_code
+
 _DEFAULT_DB = Path(__file__).parent.parent / "data" / "database.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
@@ -87,7 +89,8 @@ def init_db(db_path: str | Path | None = None) -> None:
                 lens TEXT,
                 metadata_json TEXT,
                 imported_at TEXT,
-                favorite INTEGER NOT NULL DEFAULT 0
+                favorite INTEGER NOT NULL DEFAULT 0,
+                photo_code TEXT
             )
             """
         )
@@ -104,6 +107,7 @@ def init_db(db_path: str | Path | None = None) -> None:
             "metadata_json": "TEXT",
             "imported_at": "TEXT",
             "favorite": "INTEGER NOT NULL DEFAULT 0",
+            "photo_code": "TEXT",
         }
         present = _columns(connection)
         for name, definition in additions.items():
@@ -116,6 +120,18 @@ def init_db(db_path: str | Path | None = None) -> None:
         connection.execute("CREATE INDEX IF NOT EXISTS idx_images_media_type ON images(media_type)")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_images_sha256 ON images(sha256_original)"
+        )
+        rows_without_code = connection.execute(
+            "SELECT id FROM images WHERE photo_code IS NULL OR photo_code = ''"
+        ).fetchall()
+        for row in rows_without_code:
+            connection.execute(
+                "UPDATE images SET photo_code = ? WHERE id = ?",
+                (legacy_photo_code(int(row[0])), int(row[0])),
+            )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_images_photo_code "
+            "ON images(photo_code COLLATE NOCASE)"
         )
         connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         connection.commit()
@@ -146,14 +162,19 @@ def insert_image(
     lens: str | None = None,
     metadata_json: str | None = None,
     imported_at: str | None = None,
+    photo_code: str | None = None,
 ) -> int:
+    resolved_photo_code = (photo_code or generate_photo_code(created_at)).strip().upper()
+    if not is_photo_code(resolved_photo_code):
+        raise ValueError("Código de foto inválido")
     with transaction(db_path) as connection:
         cursor = connection.execute(
             """INSERT INTO images
                (filename, original_path, processed_path, created_at, processed_at,
                 latitude, longitude, media_type, thumbnail_path, original_name,
-                sha256_original, altitude, camera, lens, metadata_json, imported_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                sha256_original, altitude, camera, lens, metadata_json, imported_at,
+                photo_code)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 filename,
                 original_path,
@@ -171,6 +192,7 @@ def insert_image(
                 lens,
                 metadata_json,
                 imported_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                resolved_photo_code,
             ),
         )
         if cursor.lastrowid is None:
@@ -207,8 +229,11 @@ def query_images(
         clauses.append("created_at LIKE ?")
         params.append(f"{created_prefix}%")
     if search:
-        clauses.append("(filename LIKE ? OR original_name LIKE ? OR camera LIKE ? OR lens LIKE ?)")
-        params.extend([f"%{search}%"] * 4)
+        clauses.append(
+            "(filename LIKE ? OR original_name LIKE ? OR camera LIKE ? OR lens LIKE ? "
+            "OR photo_code LIKE ?)"
+        )
+        params.extend([f"%{search}%"] * 5)
     if favorites:
         clauses.append("favorite = 1")
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
@@ -242,6 +267,15 @@ def get_image_by_filename(
 
 def get_image_by_id(record_id: int, db_path: str | Path | None = None) -> dict[str, Any] | None:
     rows = _rows("SELECT * FROM images WHERE id = ?", (record_id,), db_path)
+    return rows[0] if rows else None
+
+
+def get_image_by_code(photo_code: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    rows = _rows(
+        "SELECT * FROM images WHERE photo_code = ? COLLATE NOCASE",
+        (photo_code.strip().upper(),),
+        db_path,
+    )
     return rows[0] if rows else None
 
 

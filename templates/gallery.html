@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#272318" media="(prefers-color-scheme: dark)">
   <meta name="format-detection" content="telephone=no">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
@@ -30,11 +29,10 @@
         <span class="dot"></span> Galería
       </a>
       <a class="nav-link" href="/upload">Subir fotos</a>
-      <a class="nav-link" href="/mobile">Móvil</a>
     </nav>
     <div class="topbar-right">
       <span class="ts-clock" id="ts-clock"></span>
-      <button class="iconbtn" id="theme-btn" title="Tema" aria-label="Cambiar tema">
+      <button class="iconbtn" id="theme-btn" title="Tema" aria-label="Cambiar tema" hidden>
         <svg id="theme-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
           <path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0zm0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13zm8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5zM3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8zm10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0zm-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0zm9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707zM4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708z"/>
         </svg>
@@ -138,6 +136,9 @@
                  onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openLb(this);}"
                  aria-label="{{ img.filename }}">
               <img src="{{ poster_src }}" alt="{{ img.filename }}" loading="lazy">
+              {% if img.photo_code %}
+              <div class="frame-id">{{ img.photo_code }}</div>
+              {% endif %}
               {% if is_video %}
               <div class="frame-video-badge" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M6.79 5.093A.5.5 0 0 0 6 5.5v5a.5.5 0 0 0 .79.407l3.5-2.5a.5.5 0 0 0 0-.814l-3.5-2.5z"/><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/></svg>
@@ -148,10 +149,12 @@
               <div class="stamp">
                 <div class="stamp-meta">
                   <span>{{ img.created_at[:16] }}</span>
-                  {% if img.latitude is not none %}
-                  <span class="accent">{{ coords_dms(img.latitude, img.longitude) }}</span>
-                  {% endif %}
                 </div>
+                {% if img.latitude is not none and img.longitude is not none %}
+                <div class="stamp-r">
+                  <span class="accent">{{ coords_dms(img.latitude, img.longitude) }}</span>
+                </div>
+                {% endif %}
               </div>
               <div class="frame-actions" onclick="event.stopPropagation()">
                 <button type="button" title="Ver metadatos EXIF" onclick="showMeta('{{ img.filename }}')" aria-label="Metadatos">
@@ -170,7 +173,7 @@
         {% else %}
           <div class="empty">
             <p class="empty-title">No hay fotos aún</p>
-            <p class="empty-sub">Sube la primera desde <a href="/upload">aquí</a> o desde el <a href="/mobile">móvil</a>.</p>
+            <p class="empty-sub">Sube la primera desde <a href="/upload">aquí</a>.</p>
           </div>
         {% endif %}
       </div>
@@ -395,16 +398,7 @@
 </div><!-- .page -->
 
 <script>
-/* ── Theme toggle ── */
-(function () {
-  var saved = localStorage.getItem('fl-theme') || 'light';
-  document.documentElement.dataset.theme = saved;
-  document.getElementById('theme-btn').addEventListener('click', function () {
-    var t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = t;
-    localStorage.setItem('fl-theme', t);
-  });
-})();
+document.documentElement.dataset.theme = 'light';
 
 /* ── Clock ── */
 (function () {

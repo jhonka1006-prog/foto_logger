@@ -23,6 +23,7 @@ from app.image_processor import add_timestamp
 from app.metadata import extract_metadata
 from app.migration import sha256_file
 from app.paths import AppPaths
+from app.photo_codes import generate_photo_code
 from app.settings import Settings
 from app.video_processor import generate_thumbnail, process_video
 
@@ -41,6 +42,7 @@ class ImportCandidate:
     latitude: float | None
     longitude: float | None
     metadata: dict[str, Any]
+    photo_code: str
 
 
 @dataclass
@@ -86,6 +88,7 @@ def make_candidate(source: str | Path) -> ImportCandidate:
         latitude=gps.get("lat"),
         longitude=gps.get("lon"),
         metadata=metadata,
+        photo_code=generate_photo_code(captured),
     )
 
 
@@ -123,6 +126,7 @@ class MediaService:
                     longitude=candidate.longitude,
                     position=self.settings.overlay_position,
                     scale=self.settings.overlay_scale,
+                    photo_code=candidate.photo_code,
                 )
                 os.replace(staged_processed, processed)
                 generate_thumbnail(processed, staged_thumbnail, max_side=800)
@@ -137,6 +141,7 @@ class MediaService:
                     quality=self.settings.jpeg_quality,
                     position=self.settings.overlay_position,
                     scale=self.settings.overlay_scale,
+                    photo_code=candidate.photo_code,
                 )
                 os.replace(staged_processed, processed)
                 self._image_thumbnail(original, staged_thumbnail)
@@ -162,6 +167,7 @@ class MediaService:
                 camera=candidate.metadata.get("camera"),
                 lens=candidate.metadata.get("lens"),
                 metadata_json=json.dumps(candidate.metadata, ensure_ascii=False),
+                photo_code=candidate.photo_code,
             )
             if self.settings.backups_enabled:
                 self.create_backup()

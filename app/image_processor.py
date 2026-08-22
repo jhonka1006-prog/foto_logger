@@ -1,6 +1,7 @@
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -21,16 +22,16 @@ _FONT_CANDIDATES = [
 ]
 
 
-def decimal_to_dms(lat, lon):
-    """Convierte coordenadas decimales a formato DMS: 6°15'34" N 75°35'35" O"""
+def decimal_to_dms(lat: float, lon: float) -> str:
+    """Convierte decimales a DMS legible sin componentes negativos."""
 
-    def _split(value):
+    def _split(value: float) -> tuple[int, int, float]:
         d = int(abs(value))
         m_f = (abs(value) - d) * 60
         m = int(m_f)
-        s = round((m_f - m) * 60)
-        if s == 60:
-            s = 0
+        s = round((m_f - m) * 60, 1)
+        if s >= 60:
+            s = 0.0
             m += 1
         if m == 60:
             m = 0
@@ -42,7 +43,8 @@ def decimal_to_dms(lat, lon):
     lat_dir = "N" if lat >= 0 else "S"
     lon_dir = "E" if lon >= 0 else "O"
     return (
-        f"{lat_d}°{lat_m:02d}'{lat_s:02d}\" {lat_dir} {lon_d}°{lon_m:02d}'{lon_s:02d}\" {lon_dir}"
+        f"{lat_d}° {lat_m:02d}' {lat_s:04.1f}\" {lat_dir}, "
+        f"{lon_d}° {lon_m:02d}' {lon_s:04.1f}\" {lon_dir}"
     )
 
 
@@ -77,16 +79,17 @@ def _draw_label(draw, text, anchor_xy, font, *, anchor, pad_x, pad_y):
 
 
 def add_timestamp(
-    input_path,
-    output_path,
-    timestamp=None,
-    latitude=None,
-    longitude=None,
+    input_path: str | Path,
+    output_path: str | Path,
+    timestamp: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
     *,
-    quality=92,
-    position="bottom",
-    scale=1.0,
-):
+    quality: int = 92,
+    position: str = "bottom",
+    scale: float = 1.0,
+    photo_code: str | None = None,
+) -> str:
     if timestamp is None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -108,7 +111,19 @@ def add_timestamp(
     if latitude is not None and longitude is not None:
         coords_text = decimal_to_dms(latitude, longitude)
 
-    # Comprobar si los dos labels caben en una sola línea inferior
+    # Código estable: siempre arriba a la izquierda.
+    if photo_code:
+        _draw_label(
+            draw,
+            photo_code,
+            (margin, margin + font_size + pad_y),
+            font,
+            anchor="ld",
+            pad_x=pad_x,
+            pad_y=pad_y,
+        )
+
+    # Comprobar si timestamp y coordenadas caben en una sola línea inferior.
     one_line = True
     if coords_text:
         bb_c = draw.textbbox((0, 0), coords_text, font=font)
@@ -118,21 +133,32 @@ def add_timestamp(
         if coords_w + ts_w + margin > img.width:
             one_line = False
 
-    # Línea inferior: timestamp abajo-derecha
     ts_y = margin + font_size + pad_y if position == "top" else img.height - margin
+    timestamp_x = img.width - margin if position == "top" or not coords_text else margin
+    timestamp_anchor = "rd" if position == "top" or not coords_text else "ld"
+    if coords_text and not one_line and position != "top":
+        line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
+        ts_y -= line_h + max(6, pad_y // 2)
     _draw_label(
-        draw, timestamp, (img.width - margin, ts_y), font, anchor="rd", pad_x=pad_x, pad_y=pad_y
+        draw,
+        timestamp,
+        (timestamp_x, ts_y),
+        font,
+        anchor=timestamp_anchor,
+        pad_x=pad_x,
+        pad_y=pad_y,
     )
 
     if coords_text:
-        if one_line:
-            coords_y = ts_y
-        else:
-            # Apilado: coords sobre el timestamp
-            line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
-            coords_y = ts_y - line_h - max(6, pad_y // 2)
+        coords_y = img.height - margin
         _draw_label(
-            draw, coords_text, (margin, coords_y), font, anchor="ld", pad_x=pad_x, pad_y=pad_y
+            draw,
+            coords_text,
+            (img.width - margin, coords_y),
+            font,
+            anchor="rd",
+            pad_x=pad_x,
+            pad_y=pad_y,
         )
 
     result = Image.alpha_composite(img, overlay).convert("RGB")

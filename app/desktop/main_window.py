@@ -48,6 +48,7 @@ from app.desktop.dialogs import (
 from app.desktop.gallery_delegate import GalleryDelegate
 from app.desktop.gallery_model import GalleryModel
 from app.desktop.theme import palette_for
+from app.desktop.upload_page import UploadPage
 from app.desktop.workers import CandidateWorker, FunctionWorker, ImportWorker
 from app.lan_server import LanServer
 from app.media_service import SUPPORTED_EXTENSIONS, ImportCandidate, ImportResult, MediaService
@@ -100,31 +101,26 @@ class MainWindow(QMainWindow):
         topbar_layout.addWidget(version)
         topbar_layout.addStretch(1)
 
-        self.gallery_nav = QPushButton("●  Galería")
+        self.gallery_nav = QPushButton("Galería")
         self.gallery_nav.setObjectName("navButton")
         self.gallery_nav.setCheckable(True)
         self.gallery_nav.setChecked(True)
-        self.gallery_nav.clicked.connect(lambda: self._select_filter("Todas"))
-        upload_nav = QPushButton("Subir fotos")
-        upload_nav.setObjectName("navButton")
-        upload_nav.clicked.connect(self.choose_import)
-        self.mobile_nav = QPushButton("Móvil")
-        self.mobile_nav.setObjectName("navButton")
-        self.mobile_nav.setCheckable(True)
-        self.mobile_nav.clicked.connect(self._mobile_nav_clicked)
+        self.gallery_nav.clicked.connect(self.show_gallery)
+        self.upload_nav = QPushButton("Subir fotos")
+        self.upload_nav.setObjectName("navButton")
+        self.upload_nav.setCheckable(True)
+        self.upload_nav.clicked.connect(self.show_upload)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        self.nav_group.addButton(self.gallery_nav)
+        self.nav_group.addButton(self.upload_nav)
         topbar_layout.addWidget(self.gallery_nav)
-        topbar_layout.addWidget(upload_nav)
-        topbar_layout.addWidget(self.mobile_nav)
+        topbar_layout.addWidget(self.upload_nav)
         topbar_layout.addStretch(1)
 
         self.clock_label = QLabel()
         self.clock_label.setObjectName("clockLabel")
         topbar_layout.addWidget(self.clock_label)
-        theme_button = QPushButton("☀")
-        theme_button.setObjectName("themeButton")
-        theme_button.setToolTip("Cambiar tema")
-        theme_button.clicked.connect(self._toggle_theme)
-        topbar_layout.addWidget(theme_button)
         root_layout.addWidget(topbar)
 
         self.clock_timer = QTimer(self)
@@ -159,7 +155,7 @@ class MainWindow(QMainWindow):
         hero.addStretch()
         import_button = QPushButton("＋  Subir fotos")
         import_button.setObjectName("importButton")
-        import_button.clicked.connect(self.choose_import)
+        import_button.clicked.connect(self.show_upload)
         hero.addWidget(import_button, 0, Qt.AlignmentFlag.AlignBottom)
         content_layout.addLayout(hero)
 
@@ -327,7 +323,25 @@ class MainWindow(QMainWindow):
         page_scroll.setFrameShape(QFrame.Shape.NoFrame)
         page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page_scroll.setWidget(content)
-        root_layout.addWidget(page_scroll, 1)
+        self.page_stack = QStackedWidget()
+        self.page_stack.setObjectName("mainPages")
+        self.gallery_page = page_scroll
+        self.page_stack.addWidget(self.gallery_page)
+        self.upload_page = UploadPage()
+        self.upload_page.choose_requested.connect(self.choose_import)
+        self.upload_page.files_dropped.connect(self.begin_import)
+        self.upload_page.import_requested.connect(self._confirm_queued_import)
+        self.upload_page.gallery_requested.connect(self.show_gallery)
+        self.upload_page.cancel_requested.connect(self.cancel_import)
+        upload_scroll = QScrollArea()
+        upload_scroll.setObjectName("pageScroll")
+        upload_scroll.setWidgetResizable(True)
+        upload_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        upload_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        upload_scroll.setWidget(self.upload_page)
+        self.upload_page_scroll = upload_scroll
+        self.page_stack.addWidget(upload_scroll)
+        root_layout.addWidget(self.page_stack, 1)
         self.setCentralWidget(root)
         self._thumbnail_size(self.settings.thumbnail_size)
         self._update_hero_title()
@@ -419,9 +433,9 @@ class MainWindow(QMainWindow):
         window_menu.addActions([minimize, zoom])
 
         share_menu = self.menuBar().addMenu("Compartir")
-        self.lan_action = QAction("Acceso desde red local", self, checkable=True)
+        self.lan_action = QAction("API y acceso desde red local", self, checkable=True)
         self.lan_action.setChecked(False)
-        self.lan_action.toggled.connect(self._lan_action_toggled)
+        self.lan_action.toggled.connect(self._toggle_lan)
         share_menu.addAction(self.lan_action)
 
         app_menu = self.menuBar().addMenu(APP_NAME)
@@ -533,7 +547,16 @@ class MainWindow(QMainWindow):
             button.setChecked(True)
         self.settings.last_view = view
         self.settings.save(self.service.paths.settings)
+        self.show_gallery()
         self.refresh()
+
+    def show_gallery(self) -> None:
+        self.page_stack.setCurrentWidget(self.gallery_page)
+        self.gallery_nav.setChecked(True)
+
+    def show_upload(self) -> None:
+        self.page_stack.setCurrentWidget(self.upload_page_scroll)
+        self.upload_nav.setChecked(True)
 
     def _thumbnail_size(self, value: int) -> None:
         self.model.set_icon_size(value)
@@ -543,17 +566,6 @@ class MainWindow(QMainWindow):
         self.settings.thumbnail_size = value
 
     def _resolved_theme(self) -> str:
-        if self.settings.theme in {"light", "dark"}:
-            return self.settings.theme
-        application_instance = QApplication.instance()
-        application = (
-            cast(QApplication, application_instance) if application_instance is not None else None
-        )
-        if (
-            application is not None
-            and application.styleHints().colorScheme() == Qt.ColorScheme.Dark
-        ):
-            return "dark"
         return "light"
 
     def _update_hero_title(self) -> None:
@@ -563,30 +575,8 @@ class MainWindow(QMainWindow):
             "y ubicada."
         )
 
-    def _toggle_theme(self) -> None:
-        self.settings.theme = "dark" if self._resolved_theme() == "light" else "light"
-        self.settings.save(self.service.paths.settings)
-        from app.desktop.application import apply_theme
-
-        application_instance = QApplication.instance()
-        if application_instance is not None:
-            apply_theme(cast(QApplication, application_instance), self.settings.theme)
-        self.gallery_delegate.set_theme(self._resolved_theme())
-        self._update_hero_title()
-        self.gallery.viewport().update()
-
     def _update_clock(self) -> None:
         self.clock_label.setText(datetime.now().strftime("%H:%M:%S"))
-
-    def _mobile_nav_clicked(self, enabled: bool) -> None:
-        if hasattr(self, "lan_action"):
-            self.lan_action.setChecked(enabled)
-
-    def _lan_action_toggled(self, enabled: bool) -> None:
-        self.mobile_nav.blockSignals(True)
-        self.mobile_nav.setChecked(enabled)
-        self.mobile_nav.blockSignals(False)
-        self._toggle_lan(enabled)
 
     def choose_import(self) -> None:
         patterns = " ".join(f"*.{extension}" for extension in sorted(SUPPORTED_EXTENSIONS))
@@ -597,8 +587,10 @@ class MainWindow(QMainWindow):
             self.begin_import(files)
 
     def begin_import(self, files: list[str]) -> None:
+        self.show_upload()
         self.statusBar().showMessage("Leyendo metadata…")
         self.import_action.setEnabled(False)
+        self.upload_page.set_loading(True)
         worker = CandidateWorker(files)
         worker.signals.finished.connect(self._candidates_ready)
         self.thread_pool.start(worker)
@@ -607,15 +599,24 @@ class MainWindow(QMainWindow):
         self, candidates: list[ImportCandidate], errors: list[tuple[str, str]]
     ) -> None:
         self.import_action.setEnabled(True)
+        self.upload_page.set_loading(False)
         if errors:
             detail = "\n".join(f"{Path(path).name}: {error}" for path, error in errors)
             QMessageBox.warning(self, "Algunos archivos no se pueden importar", detail)
+        if not candidates:
+            return
+        self.upload_page.add_candidates(candidates)
+        self.upload_page.set_step(2)
+
+    def _confirm_queued_import(self) -> None:
+        candidates = self.upload_page.candidates()
         if not candidates:
             return
         if self.settings.import_behavior == "confirm":
             dialog = ImportConfirmationDialog(candidates, self)
             if dialog.exec() != ImportConfirmationDialog.DialogCode.Accepted:
                 return
+            self.upload_page.refresh_candidates()
         self._start_import_worker(candidates)
 
     def _start_import_worker(self, candidates: list[ImportCandidate]) -> None:
@@ -627,6 +628,7 @@ class MainWindow(QMainWindow):
         self.progress.show()
         self.cancel_button.setEnabled(True)
         self.cancel_button.show()
+        self.upload_page.begin_processing(len(candidates))
         self.import_action.setEnabled(False)
         self.thread_pool.start(self.import_worker)
 
@@ -634,6 +636,7 @@ class MainWindow(QMainWindow):
         self.progress.setValue(index)
         status = "Importado" if result.success else "Error"
         self.statusBar().showMessage(f"{status}: {result.source.name} ({index}/{total})")
+        self.upload_page.update_progress(index, total, result)
 
     def _import_finished(self, results: list[ImportResult]) -> None:
         self.progress.hide()
@@ -642,6 +645,7 @@ class MainWindow(QMainWindow):
         self.import_action.setEnabled(True)
         self.import_worker = None
         self.refresh()
+        self.upload_page.finish_processing(results)
         failures = [result for result in results if result.error]
         cancelled = any(result.cancelled for result in results)
         success = sum(result.success for result in results)
@@ -658,6 +662,7 @@ class MainWindow(QMainWindow):
         if self.import_worker:
             self.import_worker.cancel()
             self.cancel_button.setEnabled(False)
+            self.upload_page.cancel_button.setEnabled(False)
             self.statusBar().showMessage("Cancelando después del archivo actual…")
 
     def selected_records(self) -> list[dict[str, Any]]:
@@ -810,9 +815,9 @@ class MainWindow(QMainWindow):
             application = QApplication.instance()
             if application is not None:
                 desktop_application = cast(QApplication, application)
-                desktop_application.setProperty("fotoLoggerTheme", self.settings.theme)
-                apply_theme(desktop_application, self.settings.theme)
-            self.gallery_delegate.set_theme(self._resolved_theme())
+                desktop_application.setProperty("fotoLoggerTheme", "light")
+                apply_theme(desktop_application, "light")
+            self.gallery_delegate.set_theme("light")
             self._update_hero_title()
             self.gallery.viewport().update()
             self.refresh()

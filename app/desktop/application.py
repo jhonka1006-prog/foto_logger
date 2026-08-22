@@ -9,9 +9,9 @@ import traceback
 from pathlib import Path
 from types import TracebackType
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QIcon, QPalette
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton, QWidget
 
 from app.database import integrity_check
 from app.desktop.main_window import MainWindow
@@ -57,13 +57,9 @@ def diagnostic(paths: AppPaths) -> dict[str, object]:
     }
 
 
-def apply_theme(application: QApplication, theme: str) -> None:
-    resolved = theme
-    if theme == "system":
-        resolved = (
-            "dark" if application.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
-        )
-    colors = palette_for(resolved)
+def apply_theme(application: QApplication, _theme: str = "light") -> None:
+    """Apply the single supported visual theme."""
+    colors = palette_for("light")
     palette = QPalette()
     palette.setColor(QPalette.ColorRole.Window, QColor(colors.paper))
     palette.setColor(QPalette.ColorRole.WindowText, QColor(colors.ink))
@@ -75,7 +71,7 @@ def apply_theme(application: QApplication, theme: str) -> None:
     palette.setColor(QPalette.ColorRole.Highlight, QColor(colors.accent))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor(colors.accent_fg))
     application.setPalette(palette)
-    application.setStyleSheet(desktop_stylesheet(resolved))
+    application.setStyleSheet(desktop_stylesheet("light"))
 
 
 def _offer_migration(paths: AppPaths) -> None:
@@ -145,7 +141,9 @@ def main(argv: list[str] | None = None) -> int:
 
     _offer_migration(paths)
     settings = Settings.load(paths.settings)
-    apply_theme(application, settings.theme)
+    settings.theme = "light"
+    settings.save(paths.settings)
+    apply_theme(application, "light")
     service = MediaService(paths, settings)
     window = MainWindow(service)
     window.show()
@@ -157,12 +155,16 @@ def main(argv: list[str] | None = None) -> int:
         marker.unlink(missing_ok=True)
 
         def finish_smoke() -> None:
+            nav_labels = [button.text() for button in window.findChildren(QPushButton, "navButton")]
             checks = {
                 "window_visible": window.isVisible(),
                 "topbar": window.findChild(QWidget, "topbar") is not None,
+                "primary_nav": nav_labels == ["Galería", "Subir fotos"],
                 "filters": window.findChild(QWidget, "filterBar") is not None,
                 "gallery": window.findChild(QWidget, "galleryView") is not None,
                 "import_button": window.findChild(QWidget, "importButton") is not None,
+                "upload_page": window.findChild(QWidget, "uploadPage") is not None,
+                "upload_drop_zone": window.findChild(QWidget, "uploadDropZone") is not None,
                 "settings_action": bool(window.menuBar().actions()),
                 "database_ok": integrity_check(paths.database),
                 "write_paths_outside_bundle": paths.is_outside_bundle(sys.executable),

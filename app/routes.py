@@ -32,6 +32,7 @@ from app.exporter import export_month
 from app.image_processor import add_timestamp
 from app.metadata import extract_image_metadata, image_datetime, image_gps, open_exif
 from app.pdf_service import PDF_LAYOUTS, generate_pdf
+from app.photo_codes import generate_photo_code
 from app.video_processor import (
     VIDEO_EXTS,
     extract_video_metadata,
@@ -215,6 +216,7 @@ def upload():
                 "lat": lat,
                 "lon": lon,
                 "gps_detected": lat is not None,
+                "photo_code": generate_photo_code(ts),
             }
         )
 
@@ -279,6 +281,7 @@ def upload_confirm():
                     timestamp=ts,
                     latitude=latitude,
                     longitude=longitude,
+                    photo_code=item["photo_code"],
                 )
                 generate_thumbnail(
                     str(proc_dir / proc_name),
@@ -295,6 +298,7 @@ def upload_confirm():
                     media_type="video",
                     thumbnail_path=str(proc_dir / thumb_name),
                     db_path=db_path,
+                    photo_code=item["photo_code"],
                 )
             else:
                 proc_name = name.rsplit(".", 1)[0] + ".jpg"
@@ -304,6 +308,7 @@ def upload_confirm():
                     timestamp=ts,
                     latitude=latitude,
                     longitude=longitude,
+                    photo_code=item["photo_code"],
                 )
                 insert_image(
                     filename=proc_name,
@@ -315,6 +320,7 @@ def upload_confirm():
                     longitude=longitude,
                     media_type="image",
                     db_path=db_path,
+                    photo_code=item["photo_code"],
                 )
             processed_count += 1
         except Exception as exc:
@@ -518,6 +524,7 @@ def mobile_upload():
                 "lat": lat,
                 "lon": lon,
                 "gps_detected": lat is not None,
+                "photo_code": generate_photo_code(ts),
             }
         )
 
@@ -586,6 +593,7 @@ def mobile_confirm():
                 timestamp=ts,
                 latitude=latitude,
                 longitude=longitude,
+                photo_code=item["photo_code"],
             )
             insert_image(
                 filename=proc_name,
@@ -596,6 +604,7 @@ def mobile_confirm():
                 latitude=latitude,
                 longitude=longitude,
                 db_path=db_path,
+                photo_code=item["photo_code"],
             )
             processed += 1
         except Exception as exc:

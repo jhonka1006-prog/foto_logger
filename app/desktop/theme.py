@@ -180,6 +180,65 @@ def desktop_stylesheet(theme: str) -> str:
         border: 1px dashed {p.line_strong};
         border-radius: 14px;
     }}
+    QWidget#uploadPage {{ background: {p.paper}; }}
+    QLabel#uploadStep {{
+        min-height: 28px;
+        padding: 0 12px;
+        border: 1px solid {p.line};
+        border-radius: 14px;
+        background: {p.card};
+        color: {p.ink_mute};
+        font-family: Menlo, monospace;
+        font-size: 11px;
+    }}
+    QLabel#uploadStep[active="true"] {{
+        background: {p.ink};
+        border-color: {p.ink};
+        color: {p.paper};
+    }}
+    QFrame#stepLine {{ background: {p.line}; border: 0; max-height: 1px; }}
+    QLabel#uploadTitle {{
+        color: {p.ink};
+        font-family: Georgia;
+        font-size: 48px;
+        font-weight: 700;
+    }}
+    QFrame#uploadDropZone {{
+        background: {p.paper_tint};
+        border: 2px dashed {p.line_strong};
+        border-radius: 18px;
+    }}
+    QFrame#uploadDropZone:hover, QFrame#uploadDropZone[dragActive="true"] {{
+        background: {p.accent_soft};
+        border-color: {p.accent};
+    }}
+    QLabel#dropZoneIcon {{
+        min-width: 54px; max-width: 54px;
+        min-height: 54px; max-height: 54px;
+        border: 1px solid {p.line};
+        border-radius: 14px;
+        background: {p.card};
+        color: {p.accent_ink};
+        font-size: 25px;
+    }}
+    QLabel#dropZoneTitle {{ color: {p.ink}; font-family: Georgia; font-size: 25px; }}
+    QLabel#dropZoneCopy {{ color: {p.ink_mute}; font-size: 13px; }}
+    QLabel#dropZoneFormats {{
+        color: {p.ink_mute};
+        font-family: Menlo, monospace;
+        font-size: 10px;
+        letter-spacing: 1px;
+    }}
+    QTableWidget#uploadQueue {{
+        background: {p.card};
+        alternate-background-color: {p.paper_tint};
+        border: 1px solid {p.line};
+        border-radius: 11px;
+        gridline-color: {p.line};
+        selection-background-color: {p.accent_soft};
+        selection-color: {p.ink};
+    }}
+    QLabel#uploadHint {{ color: {p.ink_mute}; font-size: 13px; }}
     QLabel#emptyTitle, QLabel#cardTitle {{
         color: {p.ink};
         font-family: Georgia;

@@ -38,6 +38,7 @@ from app.ffmpeg_tools import resolve_ffmpeg
 from app.image_processor import decimal_to_dms
 from app.media_service import ImportCandidate, MediaService
 from app.paths import AppPaths
+from app.photo_codes import generate_photo_code
 from app.settings import Settings
 from app.version import APP_NAME, __version__
 
@@ -50,27 +51,30 @@ class ImportConfirmationDialog(QDialog):
         self.resize(900, min(650, 240 + len(candidates) * 45))
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Revisa la fecha y las coordenadas antes de crear derivados."))
-        self.table = QTableWidget(len(candidates), 5)
+        self.table = QTableWidget(len(candidates), 6)
         self.table.setHorizontalHeaderLabels(
-            ["Archivo", "Tipo", "Fecha y hora", "Latitud", "Longitud"]
+            ["Código", "Archivo", "Tipo", "Fecha y hora", "Latitud", "Longitud"]
         )
         self.table.setObjectName("importConfirmationTable")
         for row, candidate in enumerate(candidates):
+            code = QTableWidgetItem(candidate.photo_code)
+            code.setFlags(code.flags() & ~Qt.ItemFlag.ItemIsEditable)
             name = QTableWidgetItem(candidate.source.name)
             name.setFlags(name.flags() & ~Qt.ItemFlag.ItemIsEditable)
             kind = QTableWidgetItem("Vídeo" if candidate.media_type == "video" else "Foto")
             kind.setFlags(kind.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(row, 0, name)
-            self.table.setItem(row, 1, kind)
-            self.table.setItem(row, 2, QTableWidgetItem(candidate.captured_at))
+            self.table.setItem(row, 0, code)
+            self.table.setItem(row, 1, name)
+            self.table.setItem(row, 2, kind)
+            self.table.setItem(row, 3, QTableWidgetItem(candidate.captured_at))
             self.table.setItem(
                 row,
-                3,
+                4,
                 QTableWidgetItem("" if candidate.latitude is None else str(candidate.latitude)),
             )
             self.table.setItem(
                 row,
-                4,
+                5,
                 QTableWidgetItem("" if candidate.longitude is None else str(candidate.longitude)),
             )
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -88,9 +92,9 @@ class ImportConfirmationDialog(QDialog):
 
     def _validate(self) -> None:
         for row, candidate in enumerate(self.candidates):
-            captured_item = self.table.item(row, 2)
-            latitude_item = self.table.item(row, 3)
-            longitude_item = self.table.item(row, 4)
+            captured_item = self.table.item(row, 3)
+            latitude_item = self.table.item(row, 4)
+            longitude_item = self.table.item(row, 5)
             assert captured_item is not None
             assert latitude_item is not None
             assert longitude_item is not None
@@ -116,9 +120,24 @@ class ImportConfirmationDialog(QDialog):
                     f"Revisa las coordenadas de {candidate.source.name}.",
                 )
                 return
+            if candidate.captured_at != captured:
+                candidate.photo_code = generate_photo_code(captured)
             candidate.captured_at = captured
             candidate.latitude = latitude
             candidate.longitude = longitude
+            candidate.metadata["datetime"] = captured
+            gps = candidate.metadata.setdefault("gps", {})
+            gps.update(
+                {
+                    "lat": latitude,
+                    "lon": longitude,
+                    "dms": (
+                        decimal_to_dms(latitude, longitude)
+                        if latitude is not None and longitude is not None
+                        else None
+                    ),
+                }
+            )
         self.accept()
 
 
@@ -267,15 +286,11 @@ class SettingsDialog(QDialog):
 
         general = QWidget()
         form = QFormLayout(general)
-        self.theme = QComboBox()
-        self.theme.addItems(["Sistema", "Claro", "Oscuro"])
-        self.theme.setCurrentIndex({"system": 0, "light": 1, "dark": 2}.get(settings.theme, 0))
         self.remember = QCheckBox("Abrir en la última vista")
         self.remember.setChecked(settings.remember_last_view)
         self.import_behavior = QComboBox()
         self.import_behavior.addItems(["Confirmar metadata", "Importar directamente"])
         self.import_behavior.setCurrentIndex(0 if settings.import_behavior == "confirm" else 1)
-        form.addRow("Tema", self.theme)
         form.addRow("Inicio", self.remember)
         form.addRow("Importación", self.import_behavior)
         tabs.addTab(general, "General")
@@ -355,7 +370,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
 
     def _save(self) -> None:
-        self.settings.theme = ["system", "light", "dark"][self.theme.currentIndex()]
+        self.settings.theme = "light"
         self.settings.remember_last_view = self.remember.isChecked()
         self.settings.import_behavior = (
             "confirm" if self.import_behavior.currentIndex() == 0 else "direct"

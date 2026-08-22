@@ -84,22 +84,33 @@ class GalleryDelegate(QStyledItemDelegate):
         painter.setFont(QFont("Menlo", 9))
         painter.setPen(QColor(255, 235, 210, 240))
         created = str(record.get("created_at") or "")[:16]
-        painter.drawText(frame.adjusted(11, 0, -11, -10), Qt.AlignmentFlag.AlignBottom, created)
+        painter.drawText(
+            frame.adjusted(11, 0, -11, -10),
+            Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+            created,
+        )
 
         latitude, longitude = record.get("latitude"), record.get("longitude")
         if latitude is not None and longitude is not None:
             painter.setPen(QColor(241, 165, 113))
             coordinates = decimal_to_dms(latitude, longitude)
             painter.drawText(
-                frame.adjusted(11, 0, -11, -25),
-                Qt.AlignmentFlag.AlignBottom,
+                frame.adjusted(11, 0, -11, -10),
+                Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight,
                 coordinates,
             )
 
+        photo_code = str(record.get("photo_code") or "")
+        if photo_code:
+            self._badge(
+                painter,
+                frame.adjusted(10, 10, -self.card_width + 142, -frame.height() + 36),
+                photo_code,
+            )
         if record.get("media_type") == "video":
             self._badge(
                 painter,
-                frame.adjusted(10, 10, -self.card_width + 76, -frame.height() + 36),
+                frame.adjusted(self.card_width - 80, 10, -10, -frame.height() + 36),
                 "▶ VIDEO",
             )
         if record.get("favorite"):

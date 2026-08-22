@@ -221,6 +221,7 @@ def process_video(
     *,
     position: str = "bottom",
     scale: float = 1.0,
+    photo_code: str | None = None,
 ) -> Path:
     """Re-encode el video con timestamp + GPS quemados al inicio y al final.
 
@@ -271,21 +272,33 @@ def process_video(
     # once from the probed frame height and pass an integer instead.
     font_size = max(12, round(float(height) / divisor))
     y_position = "20" if position == "top" else "h-th-20"
+    has_coordinates = latitude is not None and longitude is not None
     timestamp_safe = _escape_for_drawtext(timestamp)
+    timestamp_x = "w-tw-20" if position == "top" or not has_coordinates else "20"
     filters.append(
         f"drawtext={font_arg}text='{timestamp_safe}':"
         f"fontsize={font_size}:fontcolor=white@0.95:"
         f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
-        f"x=w-tw-20:y={y_position}:"
+        f"x={timestamp_x}:y={y_position}:"
         f"enable='{enable_expr}'"
     )
-    if latitude is not None and longitude is not None:
+    if photo_code:
+        code_safe = _escape_for_drawtext(photo_code)
+        filters.append(
+            f"drawtext={font_arg}text='{code_safe}':"
+            f"fontsize={font_size}:fontcolor=white@0.95:"
+            f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
+            "x=20:y=20:"
+            f"enable='{enable_expr}'"
+        )
+    if has_coordinates:
+        assert latitude is not None and longitude is not None
         dms_safe = _escape_for_drawtext(decimal_to_dms(latitude, longitude))
         filters.append(
             f"drawtext={font_arg}text='{dms_safe}':"
             f"fontsize={font_size}:fontcolor=white@0.95:"
             f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
-            f"x=20:y={y_position}:"
+            f"x=w-tw-20:y=h-th-20:"
             f"enable='{enable_expr}'"
         )
 
@@ -379,6 +392,12 @@ def _run_ffmpeg(cmd: list[str], timeout: int = 600) -> None:
 def _escape_for_drawtext(text: str) -> str:
     """Escapa caracteres especiales del filter drawtext de ffmpeg.
 
-    Los problemáticos son: `\\`, `:`, `'`, `%`.
+    El parser de filtergraph procesa el texto antes que drawtext. Las comas
+    deben escaparse para no iniciar otro filtro y un apóstrofe debe cerrar la
+    cadena, insertarse escapado y abrirla de nuevo. Este último detalle es
+    necesario para DMS (minutos) en FFmpeg 9.
     """
-    return text.replace("\\", "\\\\").replace(":", r"\:").replace("'", r"\'").replace("%", r"\%")
+    escaped = text.replace("\\", "\\\\")
+    escaped = escaped.replace(":", r"\:").replace(",", r"\,")
+    escaped = escaped.replace("'", "'\\\\''")
+    return escaped.replace("%", r"\%")

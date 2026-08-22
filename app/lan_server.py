@@ -29,8 +29,21 @@ class LanAddress:
     port: int
 
     @property
+    def base_url(self) -> str:
+        return f"http://{local_ip()}:{self.port}"
+
+    @property
+    def mobile_url(self) -> str:
+        return f"{self.base_url}/mobile"
+
+    @property
+    def api_url(self) -> str:
+        return f"{self.base_url}/api/v1"
+
+    @property
     def url(self) -> str:
-        return f"http://{local_ip()}:{self.port}/mobile"
+        """Backward-compatible URL used by the existing desktop share dialog."""
+        return self.mobile_url
 
 
 class LanServer:
@@ -50,6 +63,7 @@ class LanServer:
         app = create_app(
             {
                 **self.paths.as_flask_config(),
+                "APP_PATHS": self.paths,
                 "BACKUP_KEEP": 7,
                 "STARTUP_BACKUP": False,
             }

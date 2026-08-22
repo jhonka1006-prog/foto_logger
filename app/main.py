@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def create_app(config=None):
     # por minuto en HD). El upload de imágenes individuales sigue siendo barato.
     app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
 
-    paths = AppPaths.default()
+    paths = (config or {}).get("APP_PATHS") or AppPaths.default()
     app.config.update(paths.as_flask_config())
     app.config["BACKUP_KEEP"] = 7  # número de snapshots a mantener
     app.config["STARTUP_BACKUP"] = True
@@ -55,6 +56,16 @@ def create_app(config=None):
     from app.routes import bp
 
     app.register_blueprint(bp)
+    from app.api import api
+    from app.media_service import MediaService
+    from app.settings import Settings
+
+    app.config.setdefault("API_TOKEN", os.environ.get("FOTO_LOGGER_API_TOKEN", ""))
+    app.extensions["foto_logger_media_service"] = MediaService(
+        paths,
+        Settings.load(paths.settings),
+    )
+    app.register_blueprint(api)
 
     # Backup al arrancar: best-effort, no bloqueante.
     from app.backup import backup_data_async

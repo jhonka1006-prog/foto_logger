@@ -21,7 +21,7 @@ def test_fixture_with_exif_extracts_capture_and_camera():
     assert metadata["gps"]["lat"] == pytest.approx(6.259444, abs=1e-6)
     assert metadata["gps"]["lon"] == pytest.approx(-75.593056, abs=1e-6)
     assert metadata["gps"]["altitude_m"] == 1483.0
-    assert metadata["gps"]["dms"] == "6°15'34\" N 75°35'35\" O"
+    assert metadata["gps"]["dms"] == "6° 15' 34.0\" N, 75° 35' 35.0\" O"
 
 
 def test_fixture_without_exif_has_no_capture_metadata():
@@ -57,5 +57,5 @@ def test_short_video_fixture_is_probeable():
 def test_dms_uses_cardinal_directions_without_negative_components():
     rendered = decimal_to_dms(-41.403389, -2.174028)
 
-    assert rendered.endswith(" S 2°10'27\" O")
+    assert rendered == "41° 24' 12.2\" S, 2° 10' 26.5\" O"
     assert "-" not in rendered
