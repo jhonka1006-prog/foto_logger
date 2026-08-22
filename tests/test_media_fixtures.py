@@ -4,7 +4,7 @@ import pytest
 from PIL import Image
 
 from app.errors import CorruptMediaError
-from app.image_processor import add_timestamp
+from app.image_processor import add_timestamp, decimal_to_dms
 from app.media_service import make_candidate
 from app.metadata import extract_image_metadata
 from app.video_processor import extract_video_metadata
@@ -18,6 +18,10 @@ def test_fixture_with_exif_extracts_capture_and_camera():
     assert metadata["datetime"] == "2026-05-15 12:34:56"
     assert metadata["camera"] == "FotoLogger SyntheticCam"
     assert metadata["lens"] == "Fixture 35mm"
+    assert metadata["gps"]["lat"] == pytest.approx(6.259444, abs=1e-6)
+    assert metadata["gps"]["lon"] == pytest.approx(-75.593056, abs=1e-6)
+    assert metadata["gps"]["altitude_m"] == 1483.0
+    assert metadata["gps"]["dms"] == "6°15'34\" N 75°35'35\" O"
 
 
 def test_fixture_without_exif_has_no_capture_metadata():
@@ -48,3 +52,10 @@ def test_short_video_fixture_is_probeable():
         pytest.skip("ffprobe no está disponible en este entorno")
     assert metadata["size"] == [96, 64]
     assert 0.3 <= metadata["duration_s"] <= 1.0
+
+
+def test_dms_uses_cardinal_directions_without_negative_components():
+    rendered = decimal_to_dms(-41.403389, -2.174028)
+
+    assert rendered.endswith(" S 2°10'27\" O")
+    assert "-" not in rendered
