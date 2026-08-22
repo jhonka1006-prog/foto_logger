@@ -7,3 +7,10 @@ data/
 *.egg-info/
 dist/
 .env
+.venv/
+build/
+resources/bin/ffmpeg
+resources/bin/ffprobe
+resources/*.icns
+resources/app-icon-1024.png
+*.dmg

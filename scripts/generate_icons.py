@@ -6,6 +6,8 @@ Uso:
 Pillow no renderiza SVG directamente; replicamos el motif del favicon
 con primitivas geometricas. Una sola fuente de verdad: el dict `MOTIF`.
 """
+
+import argparse
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -20,10 +22,10 @@ ACCENT = (194, 85, 42)
 # Geometría relativa al lienzo 64×64 del SVG.
 MOTIF = [
     # (color, x, y, w, h, radius_ratio)
-    (PAPER,  0, 0, 64, 64, 0.1875),    # fondo
-    (ACCENT, 10, 10, 44, 44, 0.136),   # marco terracota
-    (PAPER,  18, 18, 28, 28, 0.107),   # hueco central
-    (ACCENT, 24, 24, 16, 16, 0.125),   # sello
+    (PAPER, 0, 0, 64, 64, 0.1875),  # fondo
+    (ACCENT, 10, 10, 44, 44, 0.136),  # marco terracota
+    (PAPER, 18, 18, 28, 28, 0.107),  # hueco central
+    (ACCENT, 24, 24, 16, 16, 0.125),  # sello
 ]
 
 
@@ -47,6 +49,9 @@ def render(size: int) -> Image.Image:
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--macos-source", type=Path)
+    args = parser.parse_args()
     targets = [
         ("apple-touch-icon.png", 180),
         ("icon-192.png", 192),
@@ -56,6 +61,10 @@ def main():
         path = STATIC / name
         render(size).save(path, format="PNG", optimize=True)
         print(f"  ✓ {path.relative_to(ROOT)} ({size}×{size})")
+    if args.macos_source:
+        args.macos_source.parent.mkdir(parents=True, exist_ok=True)
+        render(1024).save(args.macos_source, format="PNG", optimize=True)
+        print(f"  ✓ {args.macos_source} (1024×1024)")
 
 
 if __name__ == "__main__":
