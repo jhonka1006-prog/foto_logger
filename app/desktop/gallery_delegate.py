@@ -109,26 +109,27 @@ class GalleryDelegate(QStyledItemDelegate):
                 created,
                 corner="bottom-left",
                 accent=False,
-                level=1 if coordinates else 0,
+                level=0,
             )
+        address = str(record.get("address") or "").strip()
         if coordinates:
             self._corner_label(
                 painter,
                 frame,
                 coordinates,
                 corner="bottom-right",
-                accent=True,
+                accent=False,
+                level=1 if address else 0,
             )
-            address = str(record.get("address") or "").strip()
-            if address:
-                self._corner_label(
-                    painter,
-                    frame,
-                    address,
-                    corner="bottom-right",
-                    accent=False,
-                    level=1,
-                )
+        if address:
+            self._corner_label(
+                painter,
+                frame,
+                address,
+                corner="bottom-right",
+                accent=False,
+                level=0,
+            )
 
         photo_code = str(record.get("photo_code") or "")
         if photo_code:

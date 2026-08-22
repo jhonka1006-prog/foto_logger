@@ -144,11 +144,14 @@ def test_address_is_persisted_with_editable_metadata(db):
         -75.5715,
         db,
         address="Parque de El Poblado, Medellín",
+        city="Medellín",
+        country="Colombia",
     )
 
     assert updated["address"] == "Parque de El Poblado, Medellín"
     metadata = json.loads(updated["metadata_json"])
     assert metadata["address"] == updated["address"]
+    assert metadata["location"] == {"city": "Medellín", "country": "Colombia"}
 
 
 def test_library_summary_counts_complete_gps_pairs_and_latest(db):

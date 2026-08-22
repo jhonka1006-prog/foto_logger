@@ -132,6 +132,7 @@
                  data-ts="{{ img.created_at }}"
                  data-lat="{{ img.latitude if img.latitude is not none else '' }}"
                  data-lon="{{ img.longitude if img.longitude is not none else '' }}"
+                 data-address="{{ img.address or '' }}"
                  onclick="openLb(this)" role="button" tabindex="0"
                  onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openLb(this);}"
                  aria-label="{{ img.filename }}">
@@ -152,8 +153,11 @@
                 </div>
                 {% if img.latitude is not none and img.longitude is not none %}
                 <div class="stamp-r">
-                  <span class="accent">{{ coords_dms(img.latitude, img.longitude) }}</span>
+                  <span>{{ coords_dms(img.latitude, img.longitude) }}</span>
+                  {% if img.address %}<span>{{ img.address }}</span>{% endif %}
                 </div>
+                {% elif img.address %}
+                <div class="stamp-r"><span>{{ img.address }}</span></div>
                 {% endif %}
               </div>
               <div class="frame-actions" onclick="event.stopPropagation()">

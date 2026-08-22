@@ -177,6 +177,15 @@ def add_timestamp(
     coords_text = None
     if latitude is not None and longitude is not None:
         coords_text = decimal_to_dms(latitude, longitude)
+    normalized_address = " ".join(address.split()) if address else ""
+    if normalized_address:
+        while (
+            len(normalized_address) > 12
+            and draw.textbbox((0, 0), normalized_address, font=font)[2]
+            > img.width - 2 * margin - 2 * pad_x
+        ):
+            normalized_address = normalized_address[:-2].rstrip() + "…"
+    has_location = bool(coords_text or normalized_address)
 
     # Código estable: siempre arriba a la izquierda.
     if photo_code:
@@ -201,8 +210,8 @@ def add_timestamp(
             one_line = False
 
     ts_y = margin + font_size + pad_y if position == "top" else img.height - margin
-    timestamp_x = img.width - margin if position == "top" or not coords_text else margin
-    timestamp_anchor = "rd" if position == "top" or not coords_text else "ld"
+    timestamp_x = img.width - margin if position == "top" or not has_location else margin
+    timestamp_anchor = "rd" if position == "top" or not has_location else "ld"
     if coords_text and not one_line and position != "top":
         line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
         ts_y -= line_h + max(6, pad_y // 2)
@@ -216,31 +225,26 @@ def add_timestamp(
         pad_y=pad_y,
     )
 
+    location_y = img.height - margin
+    line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
+    location_gap = max(6, pad_y // 2)
     if coords_text:
-        coords_y = img.height - margin
-        line_h = (font.getbbox("Hg")[3] - font.getbbox("Hg")[1]) + 2 * pad_y
-        normalized_address = " ".join(address.split()) if address else ""
-        if normalized_address:
-            # Keep the requested hierarchy explicit: address immediately above GPS.
-            while (
-                len(normalized_address) > 12
-                and draw.textbbox((0, 0), normalized_address, font=font)[2]
-                > img.width - 2 * margin - 2 * pad_x
-            ):
-                normalized_address = normalized_address[:-2].rstrip() + "…"
-            _draw_label(
-                draw,
-                normalized_address,
-                (img.width - margin, coords_y - line_h - max(6, pad_y // 2)),
-                font,
-                anchor="rd",
-                pad_x=pad_x,
-                pad_y=pad_y,
-            )
+        # Coordinates sit directly above the address in the lower-right corner.
+        coords_y = location_y - line_h - location_gap if normalized_address else location_y
         _draw_label(
             draw,
             coords_text,
             (img.width - margin, coords_y),
+            font,
+            anchor="rd",
+            pad_x=pad_x,
+            pad_y=pad_y,
+        )
+    if normalized_address:
+        _draw_label(
+            draw,
+            normalized_address,
+            (img.width - margin, location_y),
             font,
             anchor="rd",
             pad_x=pad_x,

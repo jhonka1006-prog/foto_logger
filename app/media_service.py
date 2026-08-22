@@ -229,6 +229,9 @@ class MediaService:
         latitude: float | None,
         longitude: float | None,
         address: str | None,
+        *,
+        city: str | None = None,
+        country: str | None = None,
     ) -> dict[str, Any]:
         """Regenerate the derivative first, then atomically commit editable metadata."""
         record = get_image_by_id(record_id, self.paths.database)
@@ -273,6 +276,8 @@ class MediaService:
                 longitude,
                 self.paths.database,
                 address=address,
+                city=city,
+                country=country,
             )
             if record.get("media_type") == "video" and record.get("thumbnail_path"):
                 thumbnail = Path(str(record["thumbnail_path"]))

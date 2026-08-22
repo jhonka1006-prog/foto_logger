@@ -406,17 +406,16 @@ def process_video(
             f"drawtext={font_arg}text='{dms_safe}':"
             f"fontsize={font_size}:fontcolor=white@0.95:"
             f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
-            f"x=w-tw-20:y=h-th-20:"
+            f"x=w-tw-20:y={'h-(2*th)-32' if address_text else 'h-th-20'}:"
             f"enable='{enable_expr}'"
         )
     if address_text:
         address_safe = _escape_for_drawtext(address_text)
-        address_y = "h-(2*th)-32" if has_coordinates else "h-th-20"
         filters.append(
             f"drawtext={font_arg}text='{address_safe}':"
             f"fontsize={font_size}:fontcolor=white@0.95:"
             f"shadowx=2:shadowy=2:shadowcolor=black@0.7:"
-            f"x=w-tw-20:y={address_y}:"
+            "x=w-tw-20:y=h-th-20:"
             f"enable='{enable_expr}'"
         )
 

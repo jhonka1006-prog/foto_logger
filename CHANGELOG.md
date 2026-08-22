@@ -1,12 +1,20 @@
 # Changelog
 
+## v1.6.1 — 2026-08-22
+
+- Colombia es la región predeterminada al buscar una dirección.
+- Selector de ciudad y país con filtro duro y validación del resultado geográfico.
+- Una coincidencia de otra ciudad/país o sin el número exacto no cambia las coordenadas.
+- Coordenadas encima de la dirección; dirección alineada abajo a la derecha con igual tipografía.
+- Mayor separación entre “Editar fecha y ubicación” y “Ver metadatos técnicos”.
+
 ## v1.6.0 — 2026-08-22
 
 - Soporte RAW para DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2, PEF y SRW mediante LibRaw.
 - Preservación SHA-256 del RAW original, revelado JPEG sRGB y metadata EXIF ampliada.
 - Pipeline de vídeo atómico con rotación, clips sin audio, streams extraños y errores acotados.
 - Telegram admite fotos, documentos RAW y vídeos con límites, backoff y cierre limpio.
-- Dirección editable y geocodificada, visible encima de las coordenadas en fotos y vídeos.
+- Dirección editable y geocodificada en fotos y vídeos.
 - Originales separados en `backups/originales`, PDFs archivados y copiados al Escritorio.
 - Migración y restauración compatibles con layouts anteriores; un snapshot por lote importado.
 

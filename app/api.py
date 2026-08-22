@@ -14,7 +14,7 @@ from werkzeug.utils import secure_filename
 
 from app.database import get_image_by_code, query_images
 from app.image_processor import decimal_to_dms
-from app.location_service import GeocodingError, geocode_address
+from app.location_service import DEFAULT_COUNTRY, GeocodingError, geocode_address
 from app.media_service import MediaService, make_candidate
 from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf_copies
 from app.photo_codes import generate_photo_code, is_photo_code
@@ -183,14 +183,24 @@ def edit_media(photo_code: str):  # type: ignore[no-untyped-def]
     latitude = payload.get("latitude", record.get("latitude"))
     longitude = payload.get("longitude", record.get("longitude"))
     address = str(payload.get("address", record.get("address") or "")).strip() or None
-    if address and address != record.get("address"):
+    stored_city, stored_country = _stored_location_context(record)
+    city = str(payload.get("city", stored_city or "")).strip() or None
+    country = str(payload.get("country", stored_country or DEFAULT_COUNTRY)).strip()
+    location_changed = (
+        address != record.get("address")
+        or city != stored_city
+        or country != (stored_country or DEFAULT_COUNTRY)
+    )
+    if address and location_changed:
         try:
-            location = geocode_address(address)
+            location = geocode_address(address, city=city, country=country)
         except GeocodingError as error:
             return jsonify({"error": "address_not_found", "message": str(error)}), 422
         address = location.address
         latitude = location.latitude
         longitude = location.longitude
+        city = location.city or city
+        country = location.country or country
     # Sending both values as null intentionally removes the stored location.
     try:
         latitude = float(latitude) if latitude is not None else None
@@ -201,6 +211,8 @@ def edit_media(photo_code: str):  # type: ignore[no-untyped-def]
             latitude,
             longitude,
             address,
+            city=city,
+            country=country,
         )
     except (TypeError, ValueError) as error:
         return jsonify({"error": "invalid_metadata", "message": str(error)}), 400
@@ -271,6 +283,11 @@ def create_media():  # type: ignore[no-untyped-def]
                     )
                 candidate.address = override["address"] or candidate.address
                 candidate.metadata["address"] = candidate.address or None
+                if candidate.address:
+                    candidate.metadata["location"] = {
+                        "city": override["city"],
+                        "country": override["country"],
+                    }
                 result = _service().import_candidate(candidate)
                 if result.success and result.record_id is not None:
                     record = get_image_by_code(candidate.photo_code, _service().paths.database)
@@ -316,6 +333,7 @@ def _serialize(record: dict[str, Any], *, include_metadata: bool = False) -> dic
         if latitude is not None and longitude is not None
         else None
     )
+    city, country = _stored_location_context(record)
     payload: dict[str, Any] = {
         "id": record.get("id"),
         "code": code,
@@ -323,6 +341,7 @@ def _serialize(record: dict[str, Any], *, include_metadata: bool = False) -> dic
         "media_type": record.get("media_type"),
         "captured_at": record.get("created_at"),
         "address": record.get("address"),
+        "location": {"city": city, "country": country},
         "coordinates": {
             "latitude": latitude,
             "longitude": longitude,
@@ -356,6 +375,8 @@ def _overrides() -> tuple[dict[str, Any], str | None]:
     latitude_text = (request.form.get("latitude") or "").strip()
     longitude_text = (request.form.get("longitude") or "").strip()
     address = (request.form.get("address") or "").strip() or None
+    city = (request.form.get("city") or "").strip() or None
+    country = (request.form.get("country") or DEFAULT_COUNTRY).strip()
     if bool(latitude_text) != bool(longitude_text):
         return {}, "latitude y longitude deben enviarse juntas."
     latitude = longitude = None
@@ -368,15 +389,32 @@ def _overrides() -> tuple[dict[str, Any], str | None]:
             return {}, "Coordenadas fuera de rango."
     if address:
         try:
-            location = geocode_address(address)
+            location = geocode_address(address, city=city, country=country)
         except GeocodingError as error:
             return {}, str(error)
         address = location.address
         latitude = location.latitude
         longitude = location.longitude
+        city = location.city or city
+        country = location.country or country
     return {
         "captured_at": captured_at,
         "latitude": latitude,
         "longitude": longitude,
         "address": address,
+        "city": city,
+        "country": country if address else None,
     }, None
+
+
+def _stored_location_context(record: dict[str, Any]) -> tuple[str | None, str | None]:
+    try:
+        parsed = json.loads(record.get("metadata_json") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return None, None
+    location = parsed.get("location") if isinstance(parsed, dict) else None
+    if not isinstance(location, dict):
+        return None, None
+    city = str(location.get("city") or "").strip() or None
+    country = str(location.get("country") or "").strip() or None
+    return city, country

@@ -303,6 +303,8 @@ def update_image_capture(
     db_path: str | Path | None = None,
     *,
     address: str | None = None,
+    city: str | None = None,
+    country: str | None = None,
 ) -> dict[str, Any]:
     """Update editable capture metadata without modifying either media file."""
     try:
@@ -337,6 +339,13 @@ def update_image_capture(
         gps.pop("dms", None)
         normalized_address = address.strip() if address else None
         metadata["address"] = normalized_address
+        if normalized_address:
+            metadata["location"] = {
+                "city": city.strip() if city else None,
+                "country": country.strip() if country else None,
+            }
+        else:
+            metadata.pop("location", None)
         connection.execute(
             """UPDATE images
                SET created_at = ?, latitude = ?, longitude = ?, address = ?, metadata_json = ?

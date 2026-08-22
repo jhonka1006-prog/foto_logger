@@ -55,15 +55,16 @@ ofrece TLS: no debe exponerse a Internet.
 válidas para ese mes.
 
 `PATCH /media/{code}` recibe JSON. Se puede enviar `captured_at` con formato
-`YYYY-MM-DD HH:MM:SS`, `address`, `latitude` y `longitude`. Si cambia `address`,
-Foto Logger geocodifica la dirección y reemplaza automáticamente ambas coordenadas.
+`YYYY-MM-DD HH:MM:SS`, `address`, `city`, `country`, `latitude` y `longitude`. Si cambia
+la dirección, la ciudad o el país, Foto Logger geocodifica con Colombia como país
+predeterminado y solo reemplaza las coordenadas si el resultado coincide con la región.
 Enviar latitud y longitud como `null` elimina la ubicación. El original nunca se modifica.
 
 ## Subir archivos
 
 La petición usa `multipart/form-data`. Se admite `file` repetido o `files`
 repetido, con un máximo de 50 archivos por solicitud. Los campos opcionales
-`captured_at`, `address`, `latitude` y `longitude` se aplican a todo el lote. La fecha debe
+`captured_at`, `address`, `city`, `country`, `latitude` y `longitude` se aplican a todo el lote. La fecha debe
 usar `YYYY-MM-DD HH:MM:SS`; latitud y longitud deben enviarse juntas. Una dirección
 se geocodifica y tiene prioridad sobre las coordenadas enviadas.
 

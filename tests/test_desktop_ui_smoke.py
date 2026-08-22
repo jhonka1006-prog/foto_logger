@@ -324,6 +324,58 @@ def test_preview_presents_human_metadata_and_safe_missing_gps_state(tmp_path):
     assert not dialog.previous_button.isEnabled()
     assert not dialog.next_button.isEnabled()
     assert dialog.export_button.isEnabled()
+    button_gap = (
+        dialog.technical_button.geometry().top() - dialog.edit_metadata_button.geometry().bottom()
+    )
+    assert button_gap >= 10
+    dialog.close()
+
+
+def test_capture_location_defaults_to_colombia_and_resolves_inside_medellin(monkeypatch):
+    from app.location_service import GeocodedAddress
+
+    _application()
+    dialog = CaptureMetadataDialog(
+        {
+            "created_at": "2026-08-22 10:00:00",
+            "address": "",
+            "latitude": None,
+            "longitude": None,
+            "metadata_json": "{}",
+        }
+    )
+    assert dialog.country.currentText() == "Colombia"
+    dialog.address.setText("Carrera 43A #1-50")
+    dialog.city.setCurrentText("Medellín")
+    calls = []
+    monkeypatch.setattr(
+        "app.desktop.dialogs.geocode_address",
+        lambda address, **context: (
+            calls.append((address, context))
+            or GeocodedAddress(
+                6.2093857,
+                -75.5708593,
+                "Carrera 43A, El Poblado, Medellín, Antioquia, Colombia",
+                "Medellín",
+                "Colombia",
+                "co",
+            )
+        ),
+    )
+    monkeypatch.setattr("app.desktop.dialogs.QMessageBox.information", lambda *_args: None)
+
+    dialog._search_address()
+
+    assert calls == [
+        (
+            "Carrera 43A #1-50",
+            {"city": "Medellín", "country": "Colombia"},
+        )
+    ]
+    assert float(dialog.latitude.text()) == pytest.approx(6.2093857)
+    assert float(dialog.longitude.text()) == pytest.approx(-75.5708593)
+    assert dialog.location_context() == ("Medellín", "Colombia")
+    assert "Ubicación verificada en Medellín, Colombia" in dialog.geocode_status.text()
     dialog.close()
 
 

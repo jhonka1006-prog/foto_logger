@@ -127,17 +127,25 @@ def test_changing_address_updates_coordinates_and_response(client, monkeypatch):
     ).get_json()["items"][0]["media"]
     monkeypatch.setattr(
         "app.api.geocode_address",
-        lambda _address: GeocodedAddress(6.2104, -75.5715, "Parque El Poblado, Medellín"),
+        lambda _address, **_context: GeocodedAddress(
+            6.2104,
+            -75.5715,
+            "Parque El Poblado, Medellín, Colombia",
+            "Medellín",
+            "Colombia",
+            "co",
+        ),
     )
 
     response = client.patch(
         f"/api/v1/media/{uploaded['code']}",
-        json={"address": "Parque El Poblado"},
+        json={"address": "Parque El Poblado", "city": "Medellín", "country": "Colombia"},
     )
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["address"] == "Parque El Poblado, Medellín"
+    assert payload["address"] == "Parque El Poblado, Medellín, Colombia"
+    assert payload["location"] == {"city": "Medellín", "country": "Colombia"}
     assert payload["coordinates"]["latitude"] == 6.2104
     assert payload["coordinates"]["longitude"] == -75.5715
 

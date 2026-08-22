@@ -41,7 +41,13 @@ from app.database import update_image_capture
 from app.desktop.workers import FunctionWorker
 from app.ffmpeg_tools import resolve_ffmpeg
 from app.image_processor import decimal_to_dms
-from app.location_service import GeocodingError, geocode_address
+from app.location_service import (
+    COLOMBIAN_CITIES,
+    COUNTRY_OPTIONS,
+    DEFAULT_COUNTRY,
+    GeocodingError,
+    geocode_address,
+)
 from app.media_service import ImportCandidate, MediaService
 from app.paths import AppPaths
 from app.photo_codes import generate_photo_code
@@ -213,7 +219,7 @@ class PreviewDialog(QDialog):
         self.metadata.setMinimumWidth(260)
         self.metadata.setMaximumWidth(360)
         metadata_column = QVBoxLayout()
-        metadata_column.setSpacing(8)
+        metadata_column.setSpacing(14)
         metadata_column.addWidget(self.metadata, 1)
         self.technical_button = QPushButton("Ver metadatos técnicos")
         self.technical_button.setObjectName("secondaryButton")
@@ -229,7 +235,10 @@ class PreviewDialog(QDialog):
             if db_path is not None or service is not None
             else "Edición no disponible en esta vista"
         )
+        self.edit_metadata_button.setMinimumHeight(38)
+        self.technical_button.setMinimumHeight(38)
         metadata_column.addWidget(self.edit_metadata_button)
+        metadata_column.addSpacing(4)
         metadata_column.addWidget(self.technical_button)
         body.addLayout(metadata_column, 1)
         outer.addLayout(body, 1)
@@ -446,10 +455,17 @@ class PreviewDialog(QDialog):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         captured_at, address, latitude, longitude = dialog.values()
+        city, country = dialog.location_context()
         try:
             if self.service is not None:
                 updated = self.service.update_capture(
-                    int(self.record["id"]), captured_at, latitude, longitude, address
+                    int(self.record["id"]),
+                    captured_at,
+                    latitude,
+                    longitude,
+                    address,
+                    city=city,
+                    country=country,
                 )
             else:
                 updated = update_image_capture(
@@ -459,6 +475,8 @@ class PreviewDialog(QDialog):
                     longitude,
                     self.db_path,
                     address=address,
+                    city=city,
+                    country=country,
                 )
         except (ValueError, LookupError, OSError) as error:
             QMessageBox.warning(self, "No se pudieron guardar los cambios", str(error))
@@ -499,11 +517,11 @@ class CaptureMetadataDialog(QDialog):
     def __init__(self, record: dict[str, Any], parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("Editar fecha y ubicación")
-        self.setMinimumWidth(430)
+        self.setMinimumWidth(470)
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "Corrige la fecha, la hora o las coordenadas de este elemento. "
-            "Deja ambas coordenadas vacías para quitar la ubicación."
+            "Corrige la fecha, la dirección o las coordenadas de este elemento. "
+            "La búsqueda queda limitada a la ciudad y al país elegidos."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -515,8 +533,22 @@ class CaptureMetadataDialog(QDialog):
         self.captured_at.setDateTime(parsed if parsed.isValid() else QDateTime.currentDateTime())
         self._original_address = str(record.get("address") or "").strip()
         self.address = QLineEdit(self._original_address)
-        self.address.setPlaceholderText("Ejemplo: Carrera 43A #1-50, Medellín")
+        self.address.setPlaceholderText("Ejemplo: Carrera 43A #1-50")
         self.address.setAccessibleName("Dirección")
+        saved_city, saved_country = self._saved_location_context(record)
+        self.city = QComboBox()
+        self.city.setEditable(True)
+        self.city.addItems(COLOMBIAN_CITIES)
+        self.city.setCurrentIndex(-1)
+        self.city.setEditText(saved_city)
+        city_input = self.city.lineEdit()
+        if city_input is not None:
+            city_input.setPlaceholderText("Selecciona o escribe una ciudad")
+        self.city.setAccessibleName("Ciudad")
+        self.country = QComboBox()
+        self.country.addItems(COUNTRY_OPTIONS)
+        self.country.setCurrentText(saved_country or DEFAULT_COUNTRY)
+        self.country.setAccessibleName("País")
         self.latitude = QLineEdit("" if record.get("latitude") is None else str(record["latitude"]))
         self.longitude = QLineEdit(
             "" if record.get("longitude") is None else str(record["longitude"])
@@ -527,9 +559,32 @@ class CaptureMetadataDialog(QDialog):
         self.longitude.setAccessibleName("Longitud")
         form.addRow("Fecha y hora", self.captured_at)
         form.addRow("Dirección", self.address)
+        form.addRow("Ciudad", self.city)
+        form.addRow("País", self.country)
         form.addRow("Latitud", self.latitude)
         form.addRow("Longitud", self.longitude)
         layout.addLayout(form)
+        self.search_address_button = QPushButton("Buscar y actualizar coordenadas")
+        self.search_address_button.setObjectName("secondaryButton")
+        self.search_address_button.setAccessibleName(
+            "Buscar la dirección en la ciudad y el país seleccionados"
+        )
+        self.search_address_button.clicked.connect(self._search_address)
+        layout.addWidget(self.search_address_button)
+        self.geocode_status = QLabel(
+            "Región predeterminada: Colombia. Las coordenadas solo cambian si la "
+            "dirección coincide con la ciudad y el país."
+        )
+        self.geocode_status.setWordWrap(True)
+        self.geocode_status.setObjectName("metaLabel")
+        layout.addWidget(self.geocode_status)
+        self._resolved_signature = (
+            self._location_signature()
+            if self._original_address
+            and record.get("latitude") is not None
+            and record.get("longitude") is not None
+            else None
+        )
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save
         )
@@ -548,20 +603,82 @@ class CaptureMetadataDialog(QDialog):
             float(longitude_text) if longitude_text else None,
         )
 
+    def location_context(self) -> tuple[str | None, str | None]:
+        if not self.address.text().strip():
+            return None, None
+        return (
+            self.city.currentText().strip() or None,
+            self.country.currentText().strip() or DEFAULT_COUNTRY,
+        )
+
+    @staticmethod
+    def _saved_location_context(record: dict[str, Any]) -> tuple[str, str]:
+        try:
+            parsed = json.loads(record.get("metadata_json") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            parsed = {}
+        location = parsed.get("location") if isinstance(parsed, dict) else None
+        if isinstance(location, dict):
+            city = str(location.get("city") or "").strip()
+            country = str(location.get("country") or "").strip()
+            return city, country or DEFAULT_COUNTRY
+        address = str(record.get("address") or "")
+        inferred_city = next(
+            (city for city in COLOMBIAN_CITIES if city.casefold() in address.casefold()),
+            "",
+        )
+        return inferred_city, DEFAULT_COUNTRY
+
+    def _location_signature(self) -> tuple[str, str, str]:
+        return (
+            " ".join(self.address.text().split()).casefold(),
+            " ".join(self.city.currentText().split()).casefold(),
+            " ".join(self.country.currentText().split()).casefold(),
+        )
+
+    def _search_address(self) -> None:
+        self._resolve_address(show_success=True)
+
+    def _resolve_address(self, *, show_success: bool) -> bool:
+        address = self.address.text().strip()
+        if not address:
+            QMessageBox.warning(self, "Dirección requerida", "Escribe una dirección para buscar.")
+            return False
+        city = self.city.currentText().strip()
+        country = self.country.currentText().strip() or DEFAULT_COUNTRY
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            location = geocode_address(address, city=city or None, country=country)
+        except GeocodingError as error:
+            QMessageBox.warning(self, "No se encontró la dirección", str(error))
+            return False
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.address.setText(location.address)
+        if location.city:
+            self.city.setCurrentText(location.city)
+        if location.country in COUNTRY_OPTIONS:
+            self.country.setCurrentText(location.country)
+        self.latitude.setText(f"{location.latitude:.7f}")
+        self.longitude.setText(f"{location.longitude:.7f}")
+        self._resolved_signature = self._location_signature()
+        self.geocode_status.setText(
+            f"Ubicación verificada en {self.city.currentText() or 'la ciudad seleccionada'}, "
+            f"{self.country.currentText()}: {location.latitude:.6f}, {location.longitude:.6f}"
+        )
+        if show_success:
+            QMessageBox.information(
+                self,
+                "Dirección verificada",
+                "La dirección coincide con la región seleccionada y las coordenadas se actualizaron.",
+            )
+        return True
+
     def _validate(self) -> None:
         address = self.address.text().strip()
-        if address and address != self._original_address:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                location = geocode_address(address)
-            except GeocodingError as error:
-                QMessageBox.warning(self, "No se encontró la dirección", str(error))
+        if address and self._location_signature() != self._resolved_signature:
+            if not self._resolve_address(show_success=False):
                 return
-            finally:
-                QApplication.restoreOverrideCursor()
-            self.address.setText(location.address)
-            self.latitude.setText(f"{location.latitude:.7f}")
-            self.longitude.setText(f"{location.longitude:.7f}")
         latitude_text = self.latitude.text().strip()
         longitude_text = self.longitude.text().strip()
         if bool(latitude_text) != bool(longitude_text):

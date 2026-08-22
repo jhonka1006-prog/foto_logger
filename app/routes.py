@@ -29,6 +29,7 @@ from app.database import (
 )
 from app.exporter import export_month
 from app.image_processor import RAW_EXTENSIONS, add_timestamp, open_image
+from app.location_service import DEFAULT_COUNTRY, GeocodingError, geocode_address
 from app.metadata import extract_image_metadata, image_datetime, image_gps, open_exif
 from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf_copies
 from app.photo_codes import generate_photo_code
@@ -145,27 +146,6 @@ def _parse_coord_string(text):
             return lat, lon
 
     return None, None
-
-
-def _geocode_address(address):
-    """Geocodifica una dirección con Nominatim. Retorna (lat, lon, display_name) o (None,None,'')."""
-    import json
-    import urllib.parse
-    import urllib.request
-
-    params = urllib.parse.urlencode(
-        {"q": address, "format": "json", "limit": 1, "accept-language": "es"}
-    )
-    url = f"https://nominatim.openstreetmap.org/search?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": "foto_logger/0.2 personal-app"})
-    try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode())
-            if data:
-                return float(data[0]["lat"]), float(data[0]["lon"]), data[0].get("display_name", "")
-    except Exception as exc:
-        logger.warning("Geocoding error: %s", exc)
-    return None, None, ""
 
 
 @bp.route("/")
@@ -488,6 +468,8 @@ def download_image(filename):
 @bp.route("/geocode")
 def geocode():
     q = request.args.get("q", "").strip()
+    city = request.args.get("city", "").strip() or None
+    country = request.args.get("country", DEFAULT_COUNTRY).strip() or DEFAULT_COUNTRY
     if not q:
         return jsonify({"error": "Parámetro 'q' requerido."}), 400
 
@@ -497,11 +479,20 @@ def geocode():
         return jsonify({"lat": lat, "lon": lon, "source": "coords", "display": f"{lat}, {lon}"})
 
     # Luego intenta geocodificar como dirección
-    lat, lon, display_name = _geocode_address(q)
-    if lat is not None:
-        return jsonify({"lat": lat, "lon": lon, "source": "geocode", "display": display_name})
-
-    return jsonify({"error": "No se encontraron resultados para esa dirección."}), 404
+    try:
+        location = geocode_address(q, city=city, country=country)
+    except GeocodingError as error:
+        return jsonify({"error": str(error)}), 404
+    return jsonify(
+        {
+            "lat": location.latitude,
+            "lon": location.longitude,
+            "source": "geocode",
+            "display": location.address,
+            "city": location.city,
+            "country": location.country,
+        }
+    )
 
 
 @bp.route("/mobile")

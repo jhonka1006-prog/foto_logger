@@ -113,7 +113,7 @@ def test_overlay_places_code_upper_left_and_coordinates_lower_right(tmp_path, mo
     assert destination.is_file()
 
 
-def test_address_is_drawn_immediately_above_coordinates(tmp_path, monkeypatch):
+def test_coordinates_are_drawn_immediately_above_address(tmp_path, monkeypatch):
     source = tmp_path / "input.jpg"
     destination = tmp_path / "output.jpg"
     make_test_image(source, size=(1600, 900))
@@ -136,4 +136,31 @@ def test_address_is_drawn_immediately_above_coordinates(tmp_path, monkeypatch):
     address = next(call for call in calls if call[0].startswith("Parque"))
     coordinates = next(call for call in calls if call[0].startswith("6°"))
     assert address[1][0] == coordinates[1][0]
-    assert address[1][1] < coordinates[1][1]
+    assert coordinates[1][1] < address[1][1]
+
+
+def test_address_uses_same_label_style_and_lower_right_without_coordinates(tmp_path, monkeypatch):
+    source = tmp_path / "input.jpg"
+    destination = tmp_path / "output.jpg"
+    make_test_image(source, size=(1600, 900))
+    calls = []
+    real_draw_label = image_processor._draw_label
+
+    def capture_label(draw, text, anchor_xy, font, **kwargs):
+        calls.append((text, anchor_xy, font, kwargs))
+        return real_draw_label(draw, text, anchor_xy, font, **kwargs)
+
+    monkeypatch.setattr(image_processor, "_draw_label", capture_label)
+    add_timestamp(
+        source,
+        destination,
+        timestamp="2026-08-22 12:00:00",
+        address="Medellín, Antioquia, Colombia",
+    )
+
+    timestamp = next(call for call in calls if call[0].startswith("2026"))
+    address = next(call for call in calls if call[0].startswith("Medellín"))
+    assert address[1][0] > 800 and address[1][1] > 450
+    assert address[2] == timestamp[2]
+    assert address[3]["pad_x"] == timestamp[3]["pad_x"]
+    assert address[3]["pad_y"] == timestamp[3]["pad_y"]

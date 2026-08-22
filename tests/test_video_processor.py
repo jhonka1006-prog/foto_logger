@@ -360,6 +360,39 @@ def test_address_is_drawn_even_without_coordinates(tmp_path, monkeypatch):
     assert "-map_chapters" in command
 
 
+def test_video_coordinates_are_above_address_with_identical_text_style(tmp_path, monkeypatch):
+    source = tmp_path / "input.mov"
+    source.write_bytes(b"placeholder")
+    commands = []
+    monkeypatch.setattr(
+        video_processor,
+        "extract_video_metadata",
+        lambda _path: {"duration_s": 8.0, "size": [1280, 720]},
+    )
+    monkeypatch.setattr(video_processor, "_pick_h264_encoder", lambda: ("libx264", []))
+    monkeypatch.setattr(
+        video_processor, "_run_ffmpeg", lambda command, **_kwargs: commands.append(command)
+    )
+
+    process_video(
+        source,
+        tmp_path / "output.mp4",
+        timestamp="2026-08-22 12:00:00",
+        latitude=6.2093857,
+        longitude=-75.5708593,
+        address="Carrera 43A, Medellín, Colombia",
+    )
+
+    vf = commands[0][commands[0].index("-vf") + 1]
+    coordinate_filter = next(part for part in vf.split(",drawtext=") if "6°" in part)
+    address_filter = next(part for part in vf.split(",drawtext=") if "Carrera 43A" in part)
+    assert "y=h-(2*th)-32" in coordinate_filter
+    assert "y=h-th-20" in address_filter
+    for style in ("fontsize=", "fontcolor=white@0.95", "shadowx=2", "shadowy=2"):
+        assert style in coordinate_filter
+        assert style in address_filter
+
+
 def test_run_ffmpeg_timeout_preserves_previous_output_and_removes_temporary(tmp_path, monkeypatch):
     destination = tmp_path / "existing.mp4"
     destination.write_bytes(b"previous-good-video")
