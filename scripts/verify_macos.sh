@@ -209,7 +209,7 @@ smoke_marker="$log_root/smoke-ok.json"
 [[ -f "$smoke_marker" ]] || fail "La aplicación no escribió el marcador de smoke test"
 "$json_python" -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' \
   "$smoke_marker" || fail "El marcador de smoke test no es JSON válido"
-for smoke_check in window_visible sidebar gallery import_button settings_action database_ok write_paths_outside_bundle; do
+for smoke_check in window_visible topbar filters gallery import_button settings_action database_ok write_paths_outside_bundle; do
   [[ "$(json_value "$smoke_marker" "$smoke_check")" == "true" ]] || \
     fail "Falló el smoke check: $smoke_check"
 done

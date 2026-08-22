@@ -8,31 +8,31 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtCore import QItemSelection, QModelIndex, QSize, Qt, QThreadPool, QUrl
+from PySide6.QtCore import QDate, QItemSelection, QModelIndex, QSize, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
+    QCalendarWidget,
     QComboBox,
     QDockWidget,
     QFileDialog,
-    QGridLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListView,
-    QListWidget,
     QMainWindow,
     QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
+    QScrollArea,
     QSlider,
-    QSplitter,
+    QStackedWidget,
     QStatusBar,
     QTextEdit,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -45,12 +45,14 @@ from app.desktop.dialogs import (
     SettingsDialog,
     about_text,
 )
+from app.desktop.gallery_delegate import GalleryDelegate
 from app.desktop.gallery_model import GalleryModel
+from app.desktop.theme import palette_for
 from app.desktop.workers import CandidateWorker, FunctionWorker, ImportWorker
 from app.lan_server import LanServer
 from app.media_service import SUPPORTED_EXTENSIONS, ImportCandidate, ImportResult, MediaService
 from app.pdf_service import PDF_LAYOUTS, default_pdf_name, generate_pdf
-from app.version import APP_NAME
+from app.version import APP_NAME, __version__
 
 
 class MainWindow(QMainWindow):
@@ -62,7 +64,9 @@ class MainWindow(QMainWindow):
         self.import_worker: ImportWorker | None = None
         self.background_workers: list[FunctionWorker] = []
         self.lan_server = LanServer(service.paths)
-        self.current_view = self.settings.last_view if self.settings.remember_last_view else "Todas"
+        allowed_views = {"Todas", "Hoy", "Este mes", "Favoritos", "Fotos", "Vídeos"}
+        remembered = self.settings.last_view if self.settings.remember_last_view else "Todas"
+        self.current_view = remembered if remembered in allowed_views else "Todas"
         self.setWindowTitle(APP_NAME)
         self.setObjectName("mainWindow")
         self.resize(1250, 820)
@@ -73,81 +77,136 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _build_ui(self) -> None:
-        toolbar = QToolBar("Biblioteca")
-        toolbar.setObjectName("mainToolbar")
-        toolbar.setMovable(False)
-        self.addToolBar(toolbar)
-        title = QLabel("  Foto Logger  ")
-        title.setStyleSheet("font-size: 18px; font-weight: 650;")
-        toolbar.addWidget(title)
-        self.search = QLineEdit(placeholderText="Buscar")
-        self.search.setClearButtonEnabled(True)
-        self.search.setMaximumWidth(330)
-        self.search.setObjectName("searchField")
-        self.search.textChanged.connect(self.refresh)
-        toolbar.addWidget(self.search)
-        toolbar.addSeparator()
-        self.sort = QComboBox()
-        self.sort.addItems(["Más recientes", "Más antiguos", "Nombre"])
-        self.sort.currentIndexChanged.connect(self.refresh)
-        toolbar.addWidget(self.sort)
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        toolbar.addWidget(spacer)
-        import_button = QPushButton("Importar…")
+        root = QWidget()
+        root.setObjectName("contentRoot")
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        topbar = QFrame()
+        topbar.setObjectName("topbar")
+        topbar.setFixedHeight(65)
+        topbar_layout = QHBoxLayout(topbar)
+        topbar_layout.setContentsMargins(32, 0, 32, 0)
+        topbar_layout.setSpacing(10)
+        brand_mark = QLabel()
+        brand_mark.setObjectName("brandMark")
+        brand = QLabel("foto_logger")
+        brand.setObjectName("brandName")
+        version = QLabel(f"v{__version__.rsplit('.', 1)[0]}")
+        version.setObjectName("brandVersion")
+        topbar_layout.addWidget(brand_mark)
+        topbar_layout.addWidget(brand)
+        topbar_layout.addWidget(version)
+        topbar_layout.addStretch(1)
+
+        self.gallery_nav = QPushButton("●  Galería")
+        self.gallery_nav.setObjectName("navButton")
+        self.gallery_nav.setCheckable(True)
+        self.gallery_nav.setChecked(True)
+        self.gallery_nav.clicked.connect(lambda: self._select_filter("Todas"))
+        upload_nav = QPushButton("Subir fotos")
+        upload_nav.setObjectName("navButton")
+        upload_nav.clicked.connect(self.choose_import)
+        self.mobile_nav = QPushButton("Móvil")
+        self.mobile_nav.setObjectName("navButton")
+        self.mobile_nav.setCheckable(True)
+        self.mobile_nav.clicked.connect(self._mobile_nav_clicked)
+        topbar_layout.addWidget(self.gallery_nav)
+        topbar_layout.addWidget(upload_nav)
+        topbar_layout.addWidget(self.mobile_nav)
+        topbar_layout.addStretch(1)
+
+        self.clock_label = QLabel()
+        self.clock_label.setObjectName("clockLabel")
+        topbar_layout.addWidget(self.clock_label)
+        theme_button = QPushButton("☀")
+        theme_button.setObjectName("themeButton")
+        theme_button.setToolTip("Cambiar tema")
+        theme_button.clicked.connect(self._toggle_theme)
+        topbar_layout.addWidget(theme_button)
+        root_layout.addWidget(topbar)
+
+        self.clock_timer = QTimer(self)
+        self.clock_timer.timeout.connect(self._update_clock)
+        self.clock_timer.start(1000)
+        self._update_clock()
+
+        content = QWidget()
+        content.setObjectName("pageContent")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(42, 36, 42, 18)
+        content_layout.setSpacing(18)
+
+        hero = QHBoxLayout()
+        hero.setSpacing(28)
+        hero_copy = QVBoxLayout()
+        hero_copy.setSpacing(8)
+        eyebrow = QLabel("GALERÍA")
+        eyebrow.setObjectName("eyebrow")
+        self.hero_title = QLabel()
+        self.hero_title.setObjectName("pageTitle")
+        self.hero_title.setTextFormat(Qt.TextFormat.RichText)
+        self.hero_title.setMinimumHeight(112)
+        self.page_subtitle = QLabel()
+        self.page_subtitle.setObjectName("pageSubtitle")
+        self.page_subtitle.setWordWrap(True)
+        self.page_subtitle.setMaximumWidth(590)
+        hero_copy.addWidget(eyebrow)
+        hero_copy.addWidget(self.hero_title)
+        hero_copy.addWidget(self.page_subtitle)
+        hero.addLayout(hero_copy, 1)
+        hero.addStretch()
+        import_button = QPushButton("＋  Subir fotos")
         import_button.setObjectName("importButton")
         import_button.clicked.connect(self.choose_import)
-        toolbar.addWidget(import_button)
+        hero.addWidget(import_button, 0, Qt.AlignmentFlag.AlignBottom)
+        content_layout.addLayout(hero)
 
-        splitter = QSplitter()
-        self.sidebar = QListWidget()
-        self.sidebar.setObjectName("sidebar")
-        self.sidebar.setMaximumWidth(210)
-        self.sidebar.setMinimumWidth(165)
-        self.sidebar.setSpacing(2)
-        self.sidebar.setStyleSheet(
-            "QListWidget { border: 0; padding: 8px; }"
-            "QListWidget::item { border-radius: 7px; padding: 7px 10px; }"
-            "QListWidget::item:selected { background: palette(highlight); "
-            "color: palette(highlighted-text); }"
-        )
-        for item in (
-            "Biblioteca",
-            "Todas",
-            "Hoy",
-            "Este mes",
-            "Favoritos",
-            "Fotos",
-            "Vídeos",
-            "Exportaciones",
-            "Backups",
-            "Configuración",
-        ):
-            self.sidebar.addItem(item)
-        matches = self.sidebar.findItems(self.current_view, Qt.MatchFlag.MatchExactly)
-        self.sidebar.setCurrentItem(matches[0] if matches else self.sidebar.item(1))
-        self.sidebar.currentTextChanged.connect(self._view_changed)
-        splitter.addWidget(self.sidebar)
+        body = QHBoxLayout()
+        body.setSpacing(32)
+        gallery_column = QVBoxLayout()
+        gallery_column.setSpacing(12)
 
-        center = QWidget()
-        center_layout = QVBoxLayout(center)
-        center_layout.setContentsMargins(14, 10, 14, 8)
-        heading_row = QHBoxLayout()
-        self.heading = QLabel(self.current_view)
-        self.heading.setStyleSheet("font-size: 24px; font-weight: 650;")
-        self.count_label = QLabel()
+        filter_bar = QFrame()
+        filter_bar.setObjectName("filterBar")
+        filter_layout = QHBoxLayout(filter_bar)
+        filter_layout.setContentsMargins(10, 8, 10, 8)
+        filter_layout.setSpacing(5)
+        filter_label = QLabel("FILTRO")
+        filter_label.setObjectName("filterLabel")
+        filter_layout.addWidget(filter_label)
+        self.filter_group = QButtonGroup(self)
+        self.filter_group.setExclusive(True)
+        self.filter_buttons: dict[str, QPushButton] = {}
+        for label in ("Todas", "Hoy", "Este mes", "Favoritos", "Fotos", "Vídeos"):
+            button = QPushButton(label)
+            button.setObjectName("filterChip")
+            button.setCheckable(True)
+            button.setChecked(label == self.current_view)
+            button.clicked.connect(lambda _checked=False, view=label: self._select_filter(view))
+            self.filter_group.addButton(button)
+            self.filter_buttons[label] = button
+            filter_layout.addWidget(button)
+        filter_layout.addStretch()
+        self.search = QLineEdit(placeholderText="Buscar")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(165)
+        self.search.setObjectName("searchField")
+        self.search.textChanged.connect(self.refresh)
+        filter_layout.addWidget(self.search)
+        self.sort = QComboBox()
+        self.sort.addItems(["Más recientes", "Más antiguos", "Nombre"])
+        self.sort.setMaximumWidth(145)
+        self.sort.currentIndexChanged.connect(self.refresh)
+        filter_layout.addWidget(self.sort)
+        gallery_column.addWidget(filter_bar)
+
         self.thumbnail_slider = QSlider(Qt.Orientation.Horizontal)
-        self.thumbnail_slider.setRange(110, 280)
+        self.thumbnail_slider.setRange(130, 280)
         self.thumbnail_slider.setValue(self.settings.thumbnail_size)
-        self.thumbnail_slider.setMaximumWidth(150)
-        self.thumbnail_slider.setToolTip("Tamaño de miniaturas")
         self.thumbnail_slider.valueChanged.connect(self._thumbnail_size)
-        heading_row.addWidget(self.heading)
-        heading_row.addWidget(self.count_label)
-        heading_row.addStretch()
-        heading_row.addWidget(QLabel("Miniaturas"))
-        heading_row.addWidget(self.thumbnail_slider)
-        center_layout.addLayout(heading_row)
+        self.thumbnail_slider.hide()
 
         self.model = GalleryModel()
         self.gallery = QListView()
@@ -157,17 +216,121 @@ class MainWindow(QMainWindow):
         self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
         self.gallery.setMovement(QListView.Movement.Static)
         self.gallery.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.gallery.setUniformItemSizes(True)
-        self.gallery.setIconSize(QSize(self.settings.thumbnail_size, self.settings.thumbnail_size))
-        self.gallery.setWordWrap(True)
+        self.gallery.setUniformItemSizes(False)
+        self.gallery.setMouseTracking(True)
+        self.gallery.setSpacing(0)
+        self.gallery_delegate = GalleryDelegate(
+            card_width=self.settings.thumbnail_size + 45,
+            theme=self._resolved_theme(),
+            parent=self.gallery,
+        )
+        self.gallery.setItemDelegate(self.gallery_delegate)
         self.gallery.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.gallery.doubleClicked.connect(self.preview)
         self.gallery.customContextMenuRequested.connect(self._context_menu)
         self.gallery.selectionModel().selectionChanged.connect(self._selection_changed)
-        center_layout.addWidget(self.gallery, 1)
-        splitter.addWidget(center)
-        splitter.setStretchFactor(1, 1)
-        self.setCentralWidget(splitter)
+        self.gallery_stack = QStackedWidget()
+        self.gallery_stack.addWidget(self.gallery)
+        self.empty_state = QFrame()
+        self.empty_state.setObjectName("emptyState")
+        empty_layout = QVBoxLayout(self.empty_state)
+        empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_title = QLabel("No hay fotos aún")
+        empty_title.setObjectName("emptyTitle")
+        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_subtitle = QLabel("Sube la primera con el botón “Subir fotos” o arrástrala aquí.")
+        empty_subtitle.setObjectName("emptySubtitle")
+        empty_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(empty_title)
+        empty_layout.addWidget(empty_subtitle)
+        self.gallery_stack.addWidget(self.empty_state)
+        self.gallery_stack.setMinimumHeight(280)
+        gallery_column.addWidget(self.gallery_stack, 1)
+        body.addLayout(gallery_column, 1)
+
+        side = QVBoxLayout()
+        side.setSpacing(16)
+        export_card = QFrame()
+        export_card.setObjectName("surfaceCard")
+        export_layout = QVBoxLayout(export_card)
+        export_layout.setContentsMargins(20, 18, 20, 18)
+        export_layout.setSpacing(9)
+        export_title = QLabel("Exportar PDF")
+        export_title.setObjectName("cardTitle")
+        export_subtitle = QLabel("6 fotos por hoja · tamaño carta · marca timestamp + GPS.")
+        export_subtitle.setObjectName("cardSubtitle")
+        export_subtitle.setWordWrap(True)
+        export_layout.addWidget(export_title)
+        export_layout.addWidget(export_subtitle)
+        self.export_calendar = QCalendarWidget()
+        self.export_calendar.setObjectName("exportCalendar")
+        self.export_calendar.setGridVisible(False)
+        self.export_calendar.setVerticalHeaderFormat(
+            QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader
+        )
+        self.export_calendar.setFixedHeight(240)
+        self.export_calendar.setSelectedDate(QDate.currentDate())
+        export_layout.addWidget(self.export_calendar)
+        density_label = QLabel("FOTOS POR PÁGINA")
+        density_label.setObjectName("metaLabel")
+        export_layout.addWidget(density_label)
+        self.pdf_density = QComboBox()
+        for density in PDF_LAYOUTS:
+            self.pdf_density.addItem(str(density), density)
+        self.pdf_density.setCurrentText("6")
+        export_layout.addWidget(self.pdf_density)
+        pdf_button = QPushButton("↓  Generar PDF")
+        pdf_button.setObjectName("accentButton")
+        pdf_button.clicked.connect(self.export_pdf)
+        export_layout.addWidget(pdf_button)
+        side.addWidget(export_card)
+
+        summary_card = QFrame()
+        summary_card.setObjectName("surfaceCard")
+        summary_layout = QVBoxLayout(summary_card)
+        summary_layout.setContentsMargins(20, 18, 20, 18)
+        summary_layout.setSpacing(4)
+        summary_title = QLabel("Resumen")
+        summary_title.setObjectName("cardTitle")
+        summary_layout.addWidget(summary_title)
+        self.summary_values: dict[str, QLabel] = {}
+        for key, label in (
+            ("total", "fotos totales"),
+            ("gps", "con coordenadas"),
+            ("without_gps", "sin coordenadas"),
+            ("latest", "último registro"),
+        ):
+            row = QHBoxLayout()
+            name = QLabel(label)
+            name.setObjectName("metaLabel")
+            value = QLabel("0")
+            value.setObjectName("summaryValue")
+            row.addWidget(name)
+            row.addStretch()
+            row.addWidget(value)
+            summary_layout.addLayout(row)
+            self.summary_values[key] = value
+            if key != "latest":
+                divider = QFrame()
+                divider.setObjectName("summaryDivider")
+                divider.setFrameShape(QFrame.Shape.HLine)
+                summary_layout.addWidget(divider)
+        side.addWidget(summary_card)
+        side.addStretch()
+        body.addLayout(side)
+        body.setStretch(0, 1)
+        body.setStretch(1, 0)
+        content_layout.addLayout(body, 1)
+        page_scroll = QScrollArea()
+        page_scroll.setObjectName("pageScroll")
+        page_scroll.setWidgetResizable(True)
+        page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page_scroll.setWidget(content)
+        root_layout.addWidget(page_scroll, 1)
+        self.setCentralWidget(root)
+        self._thumbnail_size(self.settings.thumbnail_size)
+        self._update_hero_title()
 
         self.metadata_dock = QDockWidget("Metadata", self)
         self.metadata_dock.setObjectName("metadataDock")
@@ -258,7 +421,7 @@ class MainWindow(QMainWindow):
         share_menu = self.menuBar().addMenu("Compartir")
         self.lan_action = QAction("Acceso desde red local", self, checkable=True)
         self.lan_action.setChecked(False)
-        self.lan_action.toggled.connect(self._toggle_lan)
+        self.lan_action.toggled.connect(self._lan_action_toggled)
         share_menu.addAction(self.lan_action)
 
         app_menu = self.menuBar().addMenu(APP_NAME)
@@ -282,7 +445,10 @@ class MainWindow(QMainWindow):
             shortcut=QKeySequence(QKeySequence.StandardKey.Quit),
         )
         quit_action.setMenuRole(QAction.MenuRole.QuitRole)
-        application = QApplication.instance()
+        application_instance = QApplication.instance()
+        application = (
+            cast(QApplication, application_instance) if application_instance is not None else None
+        )
         if application is not None:
             quit_action.triggered.connect(application.quit)
         app_menu.addAction(quit_action)
@@ -329,12 +495,22 @@ class MainWindow(QMainWindow):
         records = self._records_for_view()
         self.model.set_records(records)
         self.model.set_icon_size(self.thumbnail_slider.value())
-        self.count_label.setText(f"{len(records)} elemento{'s' if len(records) != 1 else ''}")
+        gps_count = sum(record.get("latitude") is not None for record in records)
+        total = len(records)
+        self.page_subtitle.setText(
+            f"{total} registro{'s' if total != 1 else ''} · {gps_count} con coordenadas GPS. "
+            "Filtra la biblioteca o exporta un PDF mensual con el diseño original."
+        )
+        self.summary_values["total"].setText(str(total))
+        self.summary_values["gps"].setText(str(gps_count))
+        self.summary_values["without_gps"].setText(str(total - gps_count))
+        self.summary_values["latest"].setText(
+            str(records[0].get("created_at") or "—")[:10] if records else "—"
+        )
+        self.gallery_stack.setCurrentWidget(self.gallery if records else self.empty_state)
         self.statusBar().showMessage("Biblioteca actualizada", 2000)
 
     def _view_changed(self, view: str) -> None:
-        if not view or view == "Biblioteca":
-            return
         if view == "Exportaciones":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.service.paths.exports)))
             return
@@ -346,16 +522,71 @@ class MainWindow(QMainWindow):
         if view == "Configuración":
             self.open_settings()
             return
+        self._select_filter(view)
+
+    def _select_filter(self, view: str) -> None:
+        if view not in self.filter_buttons:
+            return
         self.current_view = view
-        self.heading.setText(view)
+        button = self.filter_buttons[view]
+        if not button.isChecked():
+            button.setChecked(True)
         self.settings.last_view = view
         self.settings.save(self.service.paths.settings)
         self.refresh()
 
     def _thumbnail_size(self, value: int) -> None:
         self.model.set_icon_size(value)
-        self.gallery.setIconSize(QSize(value, value))
+        card_width = value + 45
+        self.gallery_delegate.set_card_width(card_width)
+        self.gallery.setGridSize(QSize(card_width + 18, round(card_width * 0.75) + 18))
         self.settings.thumbnail_size = value
+
+    def _resolved_theme(self) -> str:
+        if self.settings.theme in {"light", "dark"}:
+            return self.settings.theme
+        application_instance = QApplication.instance()
+        application = (
+            cast(QApplication, application_instance) if application_instance is not None else None
+        )
+        if (
+            application is not None
+            and application.styleHints().colorScheme() == Qt.ColorScheme.Dark
+        ):
+            return "dark"
+        return "light"
+
+    def _update_hero_title(self) -> None:
+        accent = palette_for(self._resolved_theme()).accent_ink
+        self.hero_title.setText(
+            f'Cada foto, <span style="font-style:italic;color:{accent}">fechada</span><br>'
+            "y ubicada."
+        )
+
+    def _toggle_theme(self) -> None:
+        self.settings.theme = "dark" if self._resolved_theme() == "light" else "light"
+        self.settings.save(self.service.paths.settings)
+        from app.desktop.application import apply_theme
+
+        application_instance = QApplication.instance()
+        if application_instance is not None:
+            apply_theme(cast(QApplication, application_instance), self.settings.theme)
+        self.gallery_delegate.set_theme(self._resolved_theme())
+        self._update_hero_title()
+        self.gallery.viewport().update()
+
+    def _update_clock(self) -> None:
+        self.clock_label.setText(datetime.now().strftime("%H:%M:%S"))
+
+    def _mobile_nav_clicked(self, enabled: bool) -> None:
+        if hasattr(self, "lan_action"):
+            self.lan_action.setChecked(enabled)
+
+    def _lan_action_toggled(self, enabled: bool) -> None:
+        self.mobile_nav.blockSignals(True)
+        self.mobile_nav.setChecked(enabled)
+        self.mobile_nav.blockSignals(False)
+        self._toggle_lan(enabled)
 
     def choose_import(self) -> None:
         patterns = " ".join(f"*.{extension}" for extension in sorted(SUPPORTED_EXTENSIONS))
@@ -474,28 +705,21 @@ class MainWindow(QMainWindow):
                     shutil.copy2(source, target)
 
     def export_pdf(self) -> None:
-        month = datetime.now().strftime("%Y-%m")
-        densities = [str(value) for value in PDF_LAYOUTS]
-        density, accepted = QComboBox(), False
-        density.addItems(densities)
-        density.setCurrentText("6")
-        box = QMessageBox(self)
-        box.setWindowTitle("PDF mensual")
-        box.setText(f"Generar PDF de {month}")
-        layout = box.layout()
-        if layout is not None:
-            cast(QGridLayout, layout).addWidget(density, 1, 1)
-        box.setStandardButtons(QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
-        accepted = box.exec() == QMessageBox.StandardButton.Ok
-        if not accepted:
+        month = self.export_calendar.selectedDate().toString("yyyy-MM")
+        per_page = int(self.pdf_density.currentData())
+        records = query_images(db_path=self.service.paths.database, created_prefix=month)
+        if not records:
+            QMessageBox.information(
+                self,
+                "Exportar PDF",
+                f"No hay registros para {self.export_calendar.selectedDate().toString('MMMM yyyy')}.",
+            )
             return
-        per_page = int(density.currentText())
         destination, _ = QFileDialog.getSaveFileName(
             self, "Guardar PDF", str(Path.home() / default_pdf_name(month, per_page)), "PDF (*.pdf)"
         )
         if not destination:
             return
-        records = query_images(db_path=self.service.paths.database, created_prefix=month)
         self._run_background(
             "Generando PDF…",
             lambda: generate_pdf(records, destination, per_page=per_page),
@@ -588,6 +812,9 @@ class MainWindow(QMainWindow):
                 desktop_application = cast(QApplication, application)
                 desktop_application.setProperty("fotoLoggerTheme", self.settings.theme)
                 apply_theme(desktop_application, self.settings.theme)
+            self.gallery_delegate.set_theme(self._resolved_theme())
+            self._update_hero_title()
+            self.gallery.viewport().update()
             self.refresh()
 
     def _toggle_favorite(self) -> None:

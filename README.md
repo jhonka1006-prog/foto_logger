@@ -5,6 +5,9 @@ archivo original, crea una copia procesada con fecha y coordenadas, genera una
 miniatura y registra la metadata en SQLite. La interfaz principal es una
 aplicación de escritorio PySide6; la interfaz Flask anterior se mantiene por
 compatibilidad y para el acceso opcional desde un teléfono en la red local.
+La aplicación nativa comparte la misma identidad visual cálida y editorial del
+frontend web: papel marfil, acento terracota, tipografía serif, filtros en
+cápsulas, cuadrícula fotográfica y panel mensual de exportación.
 
 La versión actual del bundle es **1.0.0**, con identificador
 `com.jhonkarly.fotologger`, destino mínimo **macOS 13** y empaquetado **arm64**.

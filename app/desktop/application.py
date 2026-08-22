@@ -9,12 +9,13 @@ import traceback
 from pathlib import Path
 from types import TracebackType
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from app.database import integrity_check
 from app.desktop.main_window import MainWindow
+from app.desktop.theme import desktop_stylesheet, palette_for
 from app.ffmpeg_tools import resolve_ffmpeg
 from app.logging_config import configure_logging
 from app.media_service import MediaService
@@ -57,23 +58,24 @@ def diagnostic(paths: AppPaths) -> dict[str, object]:
 
 
 def apply_theme(application: QApplication, theme: str) -> None:
+    resolved = theme
     if theme == "system":
-        application.setPalette(application.style().standardPalette())
-        return
+        resolved = (
+            "dark" if application.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
+        )
+    colors = palette_for(resolved)
     palette = QPalette()
-    if theme == "dark":
-        palette.setColor(QPalette.ColorRole.Window, QColor(30, 30, 32))
-        palette.setColor(QPalette.ColorRole.WindowText, QColor(240, 240, 242))
-        palette.setColor(QPalette.ColorRole.Base, QColor(23, 23, 25))
-        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(38, 38, 41))
-        palette.setColor(QPalette.ColorRole.Text, QColor(240, 240, 242))
-        palette.setColor(QPalette.ColorRole.Button, QColor(46, 46, 49))
-        palette.setColor(QPalette.ColorRole.ButtonText, QColor(240, 240, 242))
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(194, 85, 42))
-        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(255, 255, 255))
-    else:
-        palette = application.style().standardPalette()
+    palette.setColor(QPalette.ColorRole.Window, QColor(colors.paper))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(colors.ink))
+    palette.setColor(QPalette.ColorRole.Base, QColor(colors.card))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(colors.paper_tint))
+    palette.setColor(QPalette.ColorRole.Text, QColor(colors.ink))
+    palette.setColor(QPalette.ColorRole.Button, QColor(colors.card))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(colors.ink))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(colors.accent))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(colors.accent_fg))
     application.setPalette(palette)
+    application.setStyleSheet(desktop_stylesheet(resolved))
 
 
 def _offer_migration(paths: AppPaths) -> None:
@@ -157,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
         def finish_smoke() -> None:
             checks = {
                 "window_visible": window.isVisible(),
-                "sidebar": window.findChild(QWidget, "sidebar") is not None,
+                "topbar": window.findChild(QWidget, "topbar") is not None,
+                "filters": window.findChild(QWidget, "filterBar") is not None,
                 "gallery": window.findChild(QWidget, "galleryView") is not None,
                 "import_button": window.findChild(QWidget, "importButton") is not None,
                 "settings_action": bool(window.menuBar().actions()),

@@ -1,5 +1,15 @@
-from PySide6.QtWidgets import QApplication, QFileDialog, QListView, QListWidget, QTabWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QCalendarWidget,
+    QFileDialog,
+    QFrame,
+    QLabel,
+    QListView,
+    QPushButton,
+    QTabWidget,
+)
 
+from app.desktop.application import apply_theme
 from app.desktop.dialogs import SettingsDialog
 from app.desktop.main_window import MainWindow
 from app.media_service import MediaService
@@ -11,8 +21,9 @@ def _application() -> QApplication:
     return QApplication.instance() or QApplication(["foto-logger-tests"])
 
 
-def test_main_window_sidebar_gallery_settings_and_clean_close(monkeypatch, tmp_path):
+def test_main_window_web_style_gallery_settings_and_clean_close(monkeypatch, tmp_path):
     application = _application()
+    apply_theme(application, "light")
     paths = AppPaths.under(tmp_path / "Application Support" / "Foto Logger")
     settings = Settings(backups_enabled=False)
     service = MediaService(paths, settings)
@@ -25,17 +36,27 @@ def test_main_window_sidebar_gallery_settings_and_clean_close(monkeypatch, tmp_p
 
     assert window.isVisible()
     assert window.windowTitle() == "Foto Logger"
-    sidebar = window.findChild(QListWidget, "sidebar")
+    topbar = window.findChild(QFrame, "topbar")
+    filter_bar = window.findChild(QFrame, "filterBar")
     gallery = window.findChild(QListView, "galleryView")
-    assert sidebar is not None
-    assert {sidebar.item(row).text() for row in range(sidebar.count())} >= {
+    chips = window.findChildren(QPushButton, "filterChip")
+    assert topbar is not None
+    assert filter_bar is not None
+    assert {chip.text() for chip in chips} == {
         "Todas",
+        "Hoy",
+        "Este mes",
+        "Favoritos",
         "Fotos",
         "Vídeos",
-        "Configuración",
     }
     assert gallery is not None
     assert gallery.model() is window.model
+    title = window.findChild(QLabel, "pageTitle")
+    calendar = window.findChild(QCalendarWidget, "exportCalendar")
+    assert title is not None and "Cada foto" in title.text() and "fechada" in title.text()
+    assert calendar is not None
+    assert "#faf5ed" in application.styleSheet()
 
     selected = tmp_path / "selected.jpg"
     imported = []

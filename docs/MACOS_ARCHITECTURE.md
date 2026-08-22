@@ -46,16 +46,20 @@ un marcador JSON en el directorio de logs y termina automáticamente.
 
 `MainWindow` reúne:
 
-- barra lateral con biblioteca, filtros temporales, fotos, vídeos, favoritos,
-  exportaciones, backups y configuración;
-- galería basada en `QAbstractListModel`, con caché de iconos y consulta de datos
-  al refrescar la vista;
+- barra superior, cabecera editorial, filtros en cápsulas y tarjetas laterales
+  que reproducen el lenguaje visual cálido de la interfaz Flask;
+- galería basada en `QAbstractListModel` y un delegado nativo que pinta marcos
+  4:3, timestamp, coordenadas, selección, favoritos y distintivo de vídeo;
 - búsqueda, orden y tamaño de miniatura;
 - selección múltiple, previsualización de imagen/vídeo, metadata y Finder;
 - importación por diálogo o drag-and-drop;
 - exportación individual, múltiple y PDF mensual;
 - progreso y cancelación cooperativa de lotes;
 - gestión de backups y activación explícita del acceso LAN.
+
+Los tokens de color y la hoja de estilos Qt viven en `app/desktop/theme.py`.
+El diseño conserva widgets y menús nativos; no incrusta un navegador ni depende
+del servidor Flask para dibujar la ventana de escritorio.
 
 La extracción de candidatos y la importación se ejecutan como `QRunnable` en un
 `QThreadPool`, de modo que el hilo de UI permanece disponible. La cancelación se
